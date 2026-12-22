@@ -1,0 +1,26 @@
+export interface DocumentRecord {
+  uri: string;
+  author_did: string;
+  site_ref: string;
+  source_domain: string | null;
+  title: string;
+  canonical_url: string | null;
+  description: string | null;
+  text_content: string | null;
+  published_at: string;
+  lang: string | null;
+  tags_json: string | null;
+  is_read: boolean;
+  is_bookmarked: boolean;
+  bookmarked_at: string | null;
+  scroll_position: number;
+  synced_at: string;
+}
+
+export interface DocumentFilter {
+  only_unread?: boolean;
+  only_bookmarked?: boolean;
+  lang?: string;
+  limit?: number;
+  offset?: number;
+}

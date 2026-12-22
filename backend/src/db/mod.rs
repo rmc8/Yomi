@@ -1,0 +1,524 @@
+use std::path::Path;
+use std::sync::Mutex;
+
+use chrono::Utc;
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+
+use crate::error::AppError;
+
+/// Thread-safe SQLite database wrapper managed by Tauri state.
+pub struct Database {
+    conn: Mutex<Connection>,
+}
+
+/// Summary and content record for a cached `site.standard.document`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DocumentRecord {
+    pub uri: String,
+    pub author_did: String,
+    pub site_ref: String,
+    pub source_domain: Option<String>,
+    pub title: String,
+    pub canonical_url: Option<String>,
+    pub description: Option<String>,
+    pub text_content: Option<String>,
+    pub published_at: String,
+    pub lang: Option<String>,
+    pub tags_json: Option<String>,
+    pub is_read: bool,
+    pub is_bookmarked: bool,
+    pub bookmarked_at: Option<String>,
+    pub scroll_position: f64,
+    pub synced_at: String,
+}
+
+/// Filter options for listing or searching cached documents.
+#[derive(Debug, Default, Clone, Deserialize)]
+pub struct DocumentFilter {
+    pub only_unread: Option<bool>,
+    pub only_bookmarked: Option<bool>,
+    pub lang: Option<String>,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
+
+const SCHEMA_SQL: &str = r"
+CREATE TABLE IF NOT EXISTS accounts (
+    did TEXT PRIMARY KEY,
+    handle TEXT NOT NULL,
+    pds_url TEXT NOT NULL,
+    auth_type TEXT NOT NULL,
+    display_name TEXT,
+    avatar_url TEXT,
+    is_active INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS publications (
+    uri TEXT PRIMARY KEY,
+    author_did TEXT NOT NULL,
+    url TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT,
+    icon_url TEXT,
+    show_in_discover INTEGER,
+    is_subscribed INTEGER NOT NULL DEFAULT 0,
+    is_verified INTEGER NOT NULL DEFAULT 0,
+    synced_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS documents (
+    uri TEXT PRIMARY KEY,
+    cid TEXT,
+    author_did TEXT NOT NULL,
+    site_ref TEXT NOT NULL,
+    source_domain TEXT,
+    title TEXT NOT NULL,
+    path TEXT,
+    canonical_url TEXT,
+    description TEXT,
+    content_type TEXT,
+    content_json TEXT,
+    text_content TEXT,
+    extracted_html TEXT,
+    cover_image_url TEXT,
+    published_at TEXT NOT NULL,
+    lang TEXT,
+    labels_json TEXT,
+    tags_json TEXT,
+    bsky_post_uri TEXT,
+    is_read INTEGER NOT NULL DEFAULT 0,
+    is_bookmarked INTEGER NOT NULL DEFAULT 0,
+    bookmarked_at TEXT,
+    scroll_position REAL NOT NULL DEFAULT 0.0,
+    synced_at TEXT NOT NULL
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
+    uri UNINDEXED,
+    title,
+    description,
+    text_content,
+    tags_json,
+    tokenize = 'trigram'
+);
+
+CREATE TABLE IF NOT EXISTS drafts (
+    id TEXT PRIMARY KEY,
+    account_did TEXT NOT NULL,
+    target_site_ref TEXT,
+    remote_uri TEXT,
+    title TEXT NOT NULL DEFAULT '',
+    slug TEXT,
+    body_markdown TEXT NOT NULL DEFAULT '',
+    tags_json TEXT,
+    labels_json TEXT,
+    cover_image_path TEXT,
+    scheduled_at TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS muted_actors (
+    did TEXT PRIMARY KEY,
+    handle TEXT,
+    muted_at TEXT NOT NULL,
+    source TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+";
+
+impl Database {
+    /// Opens (or creates) a SQLite database at the given file path and initializes the schema.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::Database`] if opening the file or running migrations fails.
+    pub fn open(path: &Path) -> Result<Self, AppError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| AppError::Io(err.to_string()))?;
+        }
+        let conn = Connection::open(path)?;
+        let db = Self {
+            conn: Mutex::new(conn),
+        };
+        db.init()?;
+        Ok(db)
+    }
+
+    /// Opens an in-memory SQLite database (useful for tests).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::Database`] if initialization fails.
+    pub fn open_in_memory() -> Result<Self, AppError> {
+        let conn = Connection::open_in_memory()?;
+        let db = Self {
+            conn: Mutex::new(conn),
+        };
+        db.init()?;
+        Ok(db)
+    }
+
+    fn init(&self) -> Result<(), AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        conn.execute_batch(SCHEMA_SQL)?;
+        Ok(())
+    }
+
+    /// Seeds initial mock articles when the database is empty so Phase 1 UI can be exercised.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] if the database cannot be locked or written.
+    pub fn seed_mock_data_if_empty(&self) -> Result<(), AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0))?;
+        if count > 0 {
+            return Ok(());
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let mocks = [
+            (
+                "at://did:plc:mock1/site.standard.document/3yomi00001",
+                "did:plc:mock1",
+                "at://did:plc:mock1/site.standard.publication/pub1",
+                "mochott.site",
+                "Yomi の開発をはじめました",
+                "https://mochott.site/k.rmc-8.com/yomi-start",
+                "AT Protocol の Standard.site に向けたデスクトップリーダー＆エディタの設計メモ。",
+                "Yomi は Tauri v2 + Rust + SvelteKit で構築しているデスクトップアプリです。API 通信や SQLite キャッシュ、FTS5 全文検索を Rust 側に集約し、フロントエンドは美しい読み書き体験に専念します。\n\n本記事は Phase 1 のローカル SQLite + FTS5 動作確認用のモックデータです。",
+                "2026-12-20T09:00:00Z",
+                "ja",
+                r#"["tauri","rust","standard.site"]"#,
+            ),
+            (
+                "at://did:plc:mock2/site.standard.document/3yomi00002",
+                "did:plc:mock2",
+                "at://did:plc:mock2/site.standard.publication/pub2",
+                "rmc-8.com",
+                "日本語全文検索と FTS5 trigram の使いどころ",
+                "https://rmc-8.com/diary/fts5-trigram",
+                "2文字以下のキーワードを LIKE 検索へフォールバックする実践パターン。",
+                "SQLite の FTS5 trigram トークナイザは 3 文字以上の日本語部分一致に非常に強力です。一方で「本」「AI」「Go」のような 1〜2 文字の検索語にはヒットしません。\n\nYomi ではトリム後の文字数が 3 文字以上なら FTS5、2 文字以下なら LIKE 検索へ自動分岐するシンプルなルールを採用しています。",
+                "2026-12-21T12:30:00Z",
+                "ja",
+                r#"["sqlite","fts5","search"]"#,
+            ),
+            (
+                "at://did:plc:mock3/site.standard.document/3yomi00003",
+                "did:plc:mock3",
+                "at://did:plc:mock3/site.standard.publication/pub3",
+                "standard.site",
+                "Designing interoperable long-form writing on AT Protocol",
+                "https://standard.site/docs/introduction/",
+                "How site.standard.publication and site.standard.document enable portable blogs.",
+                "Standard.site splits responsibilities between core metadata and open content unions. Any client can read records directly from a user's PDS, whether the author publishes through Leaflet, pckt.blog, Offprint, mochott, or a static site generator.",
+                "2026-12-22T15:00:00Z",
+                "en",
+                r#"["atproto","standard.site","lexicon"]"#,
+            ),
+        ];
+
+        for (uri, did, site_ref, domain, title, url, desc, body, published_at, lang, tags) in mocks
+        {
+            conn.execute(
+                "INSERT INTO documents (
+                    uri, author_did, site_ref, source_domain, title, canonical_url,
+                    description, text_content, published_at, lang, tags_json, synced_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![
+                    uri, did, site_ref, domain, title, url, desc, body, published_at, lang, tags,
+                    now
+                ],
+            )?;
+            conn.execute(
+                "INSERT INTO documents_fts (uri, title, description, text_content, tags_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![uri, title, desc, body, tags],
+            )?;
+        }
+
+        Ok(())
+    }
+
+    /// Lists cached documents with optional filtering.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn list_documents(&self, filter: &DocumentFilter) -> Result<Vec<DocumentRecord>, AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let limit = i64::from(filter.limit.unwrap_or(50));
+        let offset = i64::from(filter.offset.unwrap_or(0));
+
+        let mut sql = String::from(
+            "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
+                    description, text_content, published_at, lang, tags_json,
+                    is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
+             FROM documents WHERE 1=1",
+        );
+
+        let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+
+        if filter.only_unread.unwrap_or(false) {
+            sql.push_str(" AND is_read = 0");
+        }
+        if filter.only_bookmarked.unwrap_or(false) {
+            sql.push_str(" AND is_bookmarked = 1");
+        }
+        if let Some(ref lang) = filter.lang {
+            if !lang.trim().is_empty() {
+                sql.push_str(" AND lang = ?");
+                params_vec.push(Box::new(lang.trim().to_string()));
+            }
+        }
+
+        sql.push_str(" ORDER BY published_at DESC LIMIT ? OFFSET ?");
+        params_vec.push(Box::new(limit));
+        params_vec.push(Box::new(offset));
+
+        let param_refs: Vec<&dyn rusqlite::ToSql> =
+            params_vec.iter().map(std::convert::AsRef::as_ref).collect();
+
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(param_refs.as_slice(), map_document)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Searches cached documents using FTS5 trigram for queries >= 3 chars and `LIKE` otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn search_documents(
+        &self,
+        raw_query: &str,
+        filter: &DocumentFilter,
+    ) -> Result<Vec<DocumentRecord>, AppError> {
+        let query = raw_query.trim();
+        if query.is_empty() {
+            return self.list_documents(filter);
+        }
+
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let limit = i64::from(filter.limit.unwrap_or(50));
+
+        let rows = if query.chars().count() >= 3 {
+            let escaped = format!("\"{}\"", query.replace('"', "\"\""));
+            let mut stmt = conn.prepare(
+                "SELECT d.uri, d.author_did, d.site_ref, d.source_domain, d.title, d.canonical_url,
+                        d.description, d.text_content, d.published_at, d.lang, d.tags_json,
+                        d.is_read, d.is_bookmarked, d.bookmarked_at, d.scroll_position, d.synced_at
+                 FROM documents d
+                 INNER JOIN documents_fts f ON d.uri = f.uri
+                 WHERE documents_fts MATCH ?1
+                 ORDER BY d.published_at DESC
+                 LIMIT ?2",
+            )?;
+            let mapped = stmt.query_map(params![escaped, limit], map_document)?;
+            mapped.collect::<Result<Vec<_>, _>>()?
+        } else {
+            let pattern = format!("%{query}%");
+            let mut stmt = conn.prepare(
+                "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
+                        description, text_content, published_at, lang, tags_json,
+                        is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
+                 FROM documents
+                 WHERE title LIKE ?1
+                    OR description LIKE ?1
+                    OR text_content LIKE ?1
+                    OR tags_json LIKE ?1
+                 ORDER BY published_at DESC
+                 LIMIT ?2",
+            )?;
+            let mapped = stmt.query_map(params![pattern, limit], map_document)?;
+            mapped.collect::<Result<Vec<_>, _>>()?
+        };
+
+        Ok(rows)
+    }
+
+    /// Retrieves a single document by its AT URI.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NotFound`] if the document does not exist.
+    pub fn get_document(&self, uri: &str) -> Result<DocumentRecord, AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let record = conn
+            .query_row(
+                "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
+                        description, text_content, published_at, lang, tags_json,
+                        is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
+                 FROM documents WHERE uri = ?1",
+                params![uri],
+                map_document,
+            )
+            .optional()?;
+
+        record.ok_or_else(|| AppError::NotFound(uri.to_string()))
+    }
+
+    /// Returns one random document from the cache.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NotFound`] if no documents exist.
+    pub fn random_document(&self) -> Result<DocumentRecord, AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let record = conn
+            .query_row(
+                "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
+                        description, text_content, published_at, lang, tags_json,
+                        is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
+                 FROM documents ORDER BY RANDOM() LIMIT 1",
+                [],
+                map_document,
+            )
+            .optional()?;
+
+        record.ok_or_else(|| AppError::NotFound("no documents cached".to_string()))
+    }
+
+    /// Updates read state for a document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NotFound`] if the document does not exist.
+    pub fn set_read(&self, uri: &str, is_read: bool) -> Result<(), AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let changed = conn.execute(
+            "UPDATE documents SET is_read = ?1 WHERE uri = ?2",
+            params![i32::from(is_read), uri],
+        )?;
+        if changed == 0 {
+            return Err(AppError::NotFound(uri.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Updates bookmark state and timestamp for a document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NotFound`] if the document does not exist.
+    pub fn set_bookmark(&self, uri: &str, is_bookmarked: bool) -> Result<Option<String>, AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let bookmarked_at = if is_bookmarked {
+            Some(Utc::now().to_rfc3339())
+        } else {
+            None
+        };
+        let changed = conn.execute(
+            "UPDATE documents SET is_bookmarked = ?1, bookmarked_at = ?2 WHERE uri = ?3",
+            params![i32::from(is_bookmarked), bookmarked_at, uri],
+        )?;
+        if changed == 0 {
+            return Err(AppError::NotFound(uri.to_string()));
+        }
+        Ok(bookmarked_at)
+    }
+
+    /// Updates normalized scroll position (`0.0..=1.0`) for a document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NotFound`] if the document does not exist.
+    pub fn set_scroll_position(&self, uri: &str, position: f64) -> Result<(), AppError> {
+        let clamped = position.clamp(0.0, 1.0);
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let changed = conn.execute(
+            "UPDATE documents SET scroll_position = ?1 WHERE uri = ?2",
+            params![clamped, uri],
+        )?;
+        if changed == 0 {
+            return Err(AppError::NotFound(uri.to_string()));
+        }
+        Ok(())
+    }
+}
+
+fn map_document(row: &Row<'_>) -> rusqlite::Result<DocumentRecord> {
+    let is_read: i32 = row.get(11)?;
+    let is_bookmarked: i32 = row.get(12)?;
+    Ok(DocumentRecord {
+        uri: row.get(0)?,
+        author_did: row.get(1)?,
+        site_ref: row.get(2)?,
+        source_domain: row.get(3)?,
+        title: row.get(4)?,
+        canonical_url: row.get(5)?,
+        description: row.get(6)?,
+        text_content: row.get(7)?,
+        published_at: row.get(8)?,
+        lang: row.get(9)?,
+        tags_json: row.get(10)?,
+        is_read: is_read != 0,
+        is_bookmarked: is_bookmarked != 0,
+        bookmarked_at: row.get(13)?,
+        scroll_position: row.get(14)?,
+        synced_at: row.get(15)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seed_should_populate_mock_documents_once() -> Result<(), AppError> {
+        let db = Database::open_in_memory()?;
+        db.seed_mock_data_if_empty()?;
+        db.seed_mock_data_if_empty()?;
+        let docs = db.list_documents(&DocumentFilter::default())?;
+        assert_eq!(docs.len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn search_should_use_fts5_for_three_or_more_chars() -> Result<(), AppError> {
+        let db = Database::open_in_memory()?;
+        db.seed_mock_data_if_empty()?;
+        let hits = db.search_documents("FTS5", &DocumentFilter::default())?;
+        assert_eq!(hits.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn search_should_fallback_to_like_for_short_japanese_query() -> Result<(), AppError> {
+        let db = Database::open_in_memory()?;
+        db.seed_mock_data_if_empty()?;
+        let hits = db.search_documents("本", &DocumentFilter::default())?;
+        assert_eq!(hits.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn set_bookmark_should_record_and_clear_timestamp() -> Result<(), AppError> {
+        let db = Database::open_in_memory()?;
+        db.seed_mock_data_if_empty()?;
+        let uri = "at://did:plc:mock1/site.standard.document/3yomi00001";
+        let added = db.set_bookmark(uri, true)?;
+        assert!(added.is_some());
+        let cleared = db.set_bookmark(uri, false)?;
+        assert!(cleared.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn set_scroll_position_should_clamp_to_unit_interval() -> Result<(), AppError> {
+        let db = Database::open_in_memory()?;
+        db.seed_mock_data_if_empty()?;
+        let uri = "at://did:plc:mock1/site.standard.document/3yomi00001";
+        db.set_scroll_position(uri, 1.5)?;
+        let doc = db.get_document(uri)?;
+        assert!((doc.scroll_position - 1.0).abs() < f64::EPSILON);
+        Ok(())
+    }
+}

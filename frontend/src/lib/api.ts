@@ -1,0 +1,30 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { DocumentFilter, DocumentRecord } from "./types";
+
+export function listDocuments(filter?: DocumentFilter): Promise<DocumentRecord[]> {
+  return invoke<DocumentRecord[]>("documents_list", { filter: filter ?? null });
+}
+
+export function getDocument(uri: string): Promise<DocumentRecord> {
+  return invoke<DocumentRecord>("documents_get", { uri });
+}
+
+export function searchDocuments(query: string, filter?: DocumentFilter): Promise<DocumentRecord[]> {
+  return invoke<DocumentRecord[]>("documents_search", { query, filter: filter ?? null });
+}
+
+export function randomDocument(): Promise<DocumentRecord> {
+  return invoke<DocumentRecord>("documents_random");
+}
+
+export function setRead(uri: string, isRead: boolean): Promise<void> {
+  return invoke<void>("documents_set_read", { uri, isRead });
+}
+
+export function setBookmark(uri: string, isBookmarked: boolean): Promise<string | null> {
+  return invoke<string | null>("documents_set_bookmark", { uri, isBookmarked });
+}
+
+export function setScrollPosition(uri: string, position: number): Promise<void> {
+  return invoke<void>("documents_set_scroll", { uri, position });
+}
