@@ -48,7 +48,7 @@
 
   let documents = $state<DocumentRecord[]>([]);
   let selectedUri = $state<string | null>(null);
-  let activeTab = $state<"all" | "unread" | "bookmarked">("all");
+  let activeTab = $state<"following" | "discover" | "unread" | "bookmarked">("following");
   let langFilter = $state<string>(detectDefaultLang());
   let searchQuery = $state("");
   let loading = $state(false);
@@ -61,6 +61,7 @@
   let actorResults = $state<ActorSearchResult[]>([]);
   let searchingActors = $state(false);
   let fetchingDiscover = $state(false);
+  let discoverNotice = $state<string | null>(null);
   let extractingReader = $state(false);
   let readerPane: HTMLElement | undefined = $state();
   let scrollProgress = $state(0);
@@ -72,6 +73,8 @@
 
   function buildFilter(): DocumentFilter {
     const filter: DocumentFilter = {};
+    if (activeTab === "following") filter.scope = "following";
+    if (activeTab === "discover") filter.scope = "discover";
     if (activeTab === "unread") filter.only_unread = true;
     if (activeTab === "bookmarked") filter.only_bookmarked = true;
     if (langFilter !== "all") filter.lang = langFilter;
@@ -121,7 +124,7 @@
     try {
       const doc = await randomDocument();
       if (!documents.some((d) => d.uri === doc.uri)) {
-        activeTab = "all";
+        activeTab = "discover";
         searchQuery = "";
         await refreshList();
       }
@@ -211,9 +214,11 @@
   async function handleFetchDiscover() {
     fetchingDiscover = true;
     errorMessage = null;
+    discoverNotice = null;
     try {
-      await fetchDiscover(30);
+      const count = await fetchDiscover(200);
       await refreshList();
+      discoverNotice = `グローバルから ${count} 件取得しました`;
     } catch (err) {
       errorMessage = String(err);
     } finally {
@@ -467,7 +472,8 @@
         }}
       >
         <Tabs.List>
-          <Tabs.Trigger value="all">すべて</Tabs.Trigger>
+          <Tabs.Trigger value="following">フォロー</Tabs.Trigger>
+          <Tabs.Trigger value="discover">グローバル</Tabs.Trigger>
           <Tabs.Trigger value="unread">未読</Tabs.Trigger>
           <Tabs.Trigger value="bookmarked">ブックマーク</Tabs.Trigger>
         </Tabs.List>
@@ -499,11 +505,13 @@
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div class="flex items-baseline gap-2.5">
             <h1 class="text-xl font-medium tracking-tight">
-              {activeTab === "all"
-                ? "すべての記事"
-                : activeTab === "unread"
-                  ? "未読"
-                  : "ブックマーク"}
+              {activeTab === "following"
+                ? "フォロー"
+                : activeTab === "discover"
+                  ? "グローバル"
+                  : activeTab === "unread"
+                    ? "未読"
+                    : "ブックマーク"}
             </h1>
             <span class="text-xs text-muted-foreground tabular-nums">
               {documents.length} 件
@@ -549,6 +557,12 @@
             </form>
           </div>
         </div>
+
+        {#if discoverNotice}
+          <Alert.Root>
+            <Alert.Description>{discoverNotice}</Alert.Description>
+          </Alert.Root>
+        {/if}
 
         {#if errorMessage}
           <Alert.Root variant="destructive">

@@ -37,6 +37,7 @@ pub struct DocumentRecord {
 /// Filter options for listing or searching cached documents.
 #[derive(Debug, Default, Clone, Deserialize)]
 pub struct DocumentFilter {
+    pub scope: Option<String>,
     pub only_unread: Option<bool>,
     pub only_bookmarked: Option<bool>,
     pub lang: Option<String>,
@@ -132,6 +133,11 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_documents_published_at ON documents (published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_documents_lang ON documents (lang);
+CREATE INDEX IF NOT EXISTS idx_documents_is_read ON documents (is_read);
+CREATE INDEX IF NOT EXISTS idx_documents_is_bookmarked ON documents (is_bookmarked);
 ";
 
 impl Database {
@@ -266,7 +272,7 @@ impl Database {
     /// Returns [`AppError`] on lock or SQLite failure.
     pub fn list_documents(&self, filter: &DocumentFilter) -> Result<Vec<DocumentRecord>, AppError> {
         let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
-        let limit = i64::from(filter.limit.unwrap_or(50));
+        let limit = i64::from(filter.limit.unwrap_or(200));
         let offset = i64::from(filter.offset.unwrap_or(0));
 
         let mut sql = String::from(
@@ -283,6 +289,15 @@ impl Database {
         }
         if filter.only_bookmarked.unwrap_or(false) {
             sql.push_str(" AND is_bookmarked = 1");
+        }
+        match filter.scope.as_deref() {
+            Some("following") => {
+                sql.push_str(" AND author_did IN (SELECT author_did FROM publications)");
+            }
+            Some("discover") => {
+                sql.push_str(" AND author_did NOT IN (SELECT author_did FROM publications)");
+            }
+            _ => {}
         }
         if !filter.include_future.unwrap_or(false) {
             sql.push_str(" AND published_at <= ?");
@@ -323,7 +338,7 @@ impl Database {
         }
 
         let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
-        let limit = i64::from(filter.limit.unwrap_or(50));
+        let limit = i64::from(filter.limit.unwrap_or(200));
         let now_cutoff = if filter.include_future.unwrap_or(false) {
             None
         } else {

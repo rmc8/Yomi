@@ -19,6 +19,7 @@ export interface DocumentRecord {
 }
 
 export interface DocumentFilter {
+  scope?: "following" | "discover" | "all";
   only_unread?: boolean;
   only_bookmarked?: boolean;
   lang?: string;
