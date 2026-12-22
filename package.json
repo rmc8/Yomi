@@ -1,0 +1,16 @@
+{
+  "name": "yomi",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --dir frontend dev",
+    "build": "pnpm --dir frontend build",
+    "check": "pnpm --dir frontend check",
+    "tauri": "tauri",
+    "tauri:dev": "cd backend && ../node_modules/.bin/tauri dev",
+    "tauri:build": "cd backend && ../node_modules/.bin/tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
