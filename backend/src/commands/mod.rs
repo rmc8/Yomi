@@ -4,6 +4,10 @@ use crate::db::{Database, DocumentFilter, DocumentRecord};
 use crate::error::AppError;
 
 /// Lists cached documents with optional filtering.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if the database cannot be locked or queried.
 #[tauri::command]
 pub fn documents_list(
     db: State<'_, Database>,
@@ -13,12 +17,20 @@ pub fn documents_list(
 }
 
 /// Gets a single cached document by AT URI.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if the document does not exist, or [`AppError`] on DB failure.
 #[tauri::command]
 pub fn documents_get(db: State<'_, Database>, uri: String) -> Result<DocumentRecord, AppError> {
     db.get_document(&uri)
 }
 
 /// Searches cached documents (FTS5 trigram >= 3 chars, `LIKE` fallback < 3 chars).
+///
+/// # Errors
+///
+/// Returns [`AppError`] if the database cannot be locked or queried.
 #[tauri::command]
 pub fn documents_search(
     db: State<'_, Database>,
@@ -29,12 +41,20 @@ pub fn documents_search(
 }
 
 /// Returns a single random document from the local database.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if no documents exist, or [`AppError`] on DB failure.
 #[tauri::command]
 pub fn documents_random(db: State<'_, Database>) -> Result<DocumentRecord, AppError> {
     db.random_document()
 }
 
 /// Updates the read state of a document.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if the document does not exist, or [`AppError`] on DB failure.
 #[tauri::command]
 pub fn documents_set_read(
     db: State<'_, Database>,
@@ -45,6 +65,10 @@ pub fn documents_set_read(
 }
 
 /// Updates the bookmark state of a document and returns the new bookmark timestamp.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if the document does not exist, or [`AppError`] on DB failure.
 #[tauri::command]
 pub fn documents_set_bookmark(
     db: State<'_, Database>,
@@ -55,6 +79,10 @@ pub fn documents_set_bookmark(
 }
 
 /// Persists the normalized scroll position (`0.0..=1.0`) for a document.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if the document does not exist, or [`AppError`] on DB failure.
 #[tauri::command]
 pub fn documents_set_scroll(
     db: State<'_, Database>,
@@ -62,4 +90,48 @@ pub fn documents_set_scroll(
     position: f64,
 ) -> Result<(), AppError> {
     db.set_scroll_position(&uri, position)
+}
+
+/// Syncs `site.standard.publication` and `site.standard.document` records for an actor.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if identity resolution, PDS requests, or database writes fail.
+#[tauri::command]
+pub async fn documents_sync_actor(
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    handle_or_did: String,
+) -> Result<usize, AppError> {
+    let actor = crate::atproto::resolve_actor(&http, &handle_or_did).await?;
+    let publications = crate::atproto::list_publications(&http, &actor).await?;
+    for pub_rec in &publications {
+        db.upsert_publication(pub_rec)?;
+    }
+    let docs = crate::atproto::list_documents(&http, &actor, &publications).await?;
+    for doc in &docs {
+        db.upsert_document(doc)?;
+    }
+    Ok(docs.len())
+}
+
+/// Fetches and extracts reader content for a URL-only document using `dom_smoothie` + `ammonia`.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if the document lacks a valid URL, network fetch fails, or parsing fails.
+#[tauri::command]
+pub async fn documents_fetch_reader(
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    uri: String,
+) -> Result<DocumentRecord, AppError> {
+    let doc = db.get_document(&uri)?;
+    let url = doc
+        .canonical_url
+        .as_deref()
+        .ok_or_else(|| AppError::InvalidUrl("document has no canonical url".to_string()))?;
+    let extracted = crate::reader::fetch_and_extract(&http, url).await?;
+    db.update_extracted_content(&uri, &extracted.sanitized_html, &extracted.text_content)?;
+    db.get_document(&uri)
 }

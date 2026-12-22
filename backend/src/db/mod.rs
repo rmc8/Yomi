@@ -39,6 +39,7 @@ pub struct DocumentFilter {
     pub only_unread: Option<bool>,
     pub only_bookmarked: Option<bool>,
     pub lang: Option<String>,
+    pub include_future: Option<bool>,
     pub limit: Option<u32>,
     pub offset: Option<u32>,
 }
@@ -233,7 +234,17 @@ impl Database {
                     description, text_content, published_at, lang, tags_json, synced_at
                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
-                    uri, did, site_ref, domain, title, url, desc, body, published_at, lang, tags,
+                    uri,
+                    did,
+                    site_ref,
+                    domain,
+                    title,
+                    url,
+                    desc,
+                    body,
+                    published_at,
+                    lang,
+                    tags,
                     now
                 ],
             )?;
@@ -272,6 +283,10 @@ impl Database {
         if filter.only_bookmarked.unwrap_or(false) {
             sql.push_str(" AND is_bookmarked = 1");
         }
+        if !filter.include_future.unwrap_or(false) {
+            sql.push_str(" AND published_at <= ?");
+            params_vec.push(Box::new(Utc::now().to_rfc3339()));
+        }
         if let Some(ref lang) = filter.lang {
             if !lang.trim().is_empty() {
                 sql.push_str(" AND lang = ?");
@@ -308,10 +323,24 @@ impl Database {
 
         let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
         let limit = i64::from(filter.limit.unwrap_or(50));
+        let now_cutoff = if filter.include_future.unwrap_or(false) {
+            None
+        } else {
+            Some(Utc::now().to_rfc3339())
+        };
 
         let rows = if query.chars().count() >= 3 {
             let escaped = format!("\"{}\"", query.replace('"', "\"\""));
-            let mut stmt = conn.prepare(
+            let sql = if now_cutoff.is_some() {
+                "SELECT d.uri, d.author_did, d.site_ref, d.source_domain, d.title, d.canonical_url,
+                        d.description, d.text_content, d.published_at, d.lang, d.tags_json,
+                        d.is_read, d.is_bookmarked, d.bookmarked_at, d.scroll_position, d.synced_at
+                 FROM documents d
+                 INNER JOIN documents_fts f ON d.uri = f.uri
+                 WHERE documents_fts MATCH ?1 AND d.published_at <= ?2
+                 ORDER BY d.published_at DESC
+                 LIMIT ?3"
+            } else {
                 "SELECT d.uri, d.author_did, d.site_ref, d.source_domain, d.title, d.canonical_url,
                         d.description, d.text_content, d.published_at, d.lang, d.tags_json,
                         d.is_read, d.is_bookmarked, d.bookmarked_at, d.scroll_position, d.synced_at
@@ -319,13 +348,31 @@ impl Database {
                  INNER JOIN documents_fts f ON d.uri = f.uri
                  WHERE documents_fts MATCH ?1
                  ORDER BY d.published_at DESC
-                 LIMIT ?2",
-            )?;
-            let mapped = stmt.query_map(params![escaped, limit], map_document)?;
-            mapped.collect::<Result<Vec<_>, _>>()?
+                 LIMIT ?2"
+            };
+            let mut stmt = conn.prepare(sql)?;
+            if let Some(ref cutoff) = now_cutoff {
+                let mapped = stmt.query_map(params![escaped, cutoff, limit], map_document)?;
+                mapped.collect::<Result<Vec<_>, _>>()?
+            } else {
+                let mapped = stmt.query_map(params![escaped, limit], map_document)?;
+                mapped.collect::<Result<Vec<_>, _>>()?
+            }
         } else {
             let pattern = format!("%{query}%");
-            let mut stmt = conn.prepare(
+            let sql = if now_cutoff.is_some() {
+                "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
+                        description, text_content, published_at, lang, tags_json,
+                        is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
+                 FROM documents
+                 WHERE (title LIKE ?1
+                    OR description LIKE ?1
+                    OR text_content LIKE ?1
+                    OR tags_json LIKE ?1)
+                   AND published_at <= ?2
+                 ORDER BY published_at DESC
+                 LIMIT ?3"
+            } else {
                 "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
                         description, text_content, published_at, lang, tags_json,
                         is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
@@ -335,10 +382,16 @@ impl Database {
                     OR text_content LIKE ?1
                     OR tags_json LIKE ?1
                  ORDER BY published_at DESC
-                 LIMIT ?2",
-            )?;
-            let mapped = stmt.query_map(params![pattern, limit], map_document)?;
-            mapped.collect::<Result<Vec<_>, _>>()?
+                 LIMIT ?2"
+            };
+            let mut stmt = conn.prepare(sql)?;
+            if let Some(ref cutoff) = now_cutoff {
+                let mapped = stmt.query_map(params![pattern, cutoff, limit], map_document)?;
+                mapped.collect::<Result<Vec<_>, _>>()?
+            } else {
+                let mapped = stmt.query_map(params![pattern, limit], map_document)?;
+                mapped.collect::<Result<Vec<_>, _>>()?
+            }
         };
 
         Ok(rows)
@@ -436,6 +489,128 @@ impl Database {
         let changed = conn.execute(
             "UPDATE documents SET scroll_position = ?1 WHERE uri = ?2",
             params![clamped, uri],
+        )?;
+        if changed == 0 {
+            return Err(AppError::NotFound(uri.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Inserts or updates a synced `site.standard.publication` record.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn upsert_publication(
+        &self,
+        pub_rec: &crate::atproto::RemotePublication,
+    ) -> Result<(), AppError> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        conn.execute(
+            "INSERT INTO publications (
+                uri, author_did, url, name, description, show_in_discover, synced_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(uri) DO UPDATE SET
+                url = excluded.url,
+                name = excluded.name,
+                description = excluded.description,
+                show_in_discover = excluded.show_in_discover,
+                synced_at = excluded.synced_at",
+            params![
+                pub_rec.uri,
+                pub_rec.author_did,
+                pub_rec.url,
+                pub_rec.name,
+                pub_rec.description,
+                pub_rec.show_in_discover.map(i32::from),
+                now
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Inserts or updates a synced `site.standard.document` record and keeps FTS5 in sync.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn upsert_document(&self, doc: &crate::atproto::RemoteDocument) -> Result<(), AppError> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        conn.execute(
+            "INSERT INTO documents (
+                uri, cid, author_did, site_ref, source_domain, title, path, canonical_url,
+                description, content_type, content_json, text_content, published_at, lang,
+                tags_json, synced_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             ON CONFLICT(uri) DO UPDATE SET
+                cid = excluded.cid,
+                site_ref = excluded.site_ref,
+                source_domain = excluded.source_domain,
+                title = excluded.title,
+                path = excluded.path,
+                canonical_url = excluded.canonical_url,
+                description = excluded.description,
+                content_type = excluded.content_type,
+                content_json = excluded.content_json,
+                text_content = COALESCE(excluded.text_content, documents.text_content),
+                published_at = excluded.published_at,
+                lang = COALESCE(excluded.lang, documents.lang),
+                tags_json = excluded.tags_json,
+                synced_at = excluded.synced_at",
+            params![
+                doc.uri,
+                doc.cid,
+                doc.author_did,
+                doc.site_ref,
+                doc.source_domain,
+                doc.title,
+                doc.path,
+                doc.canonical_url,
+                doc.description,
+                doc.content_type,
+                doc.content_json,
+                doc.text_content,
+                doc.published_at,
+                doc.lang,
+                doc.tags_json,
+                now
+            ],
+        )?;
+        conn.execute("DELETE FROM documents_fts WHERE uri = ?1", params![doc.uri])?;
+        conn.execute(
+            "INSERT INTO documents_fts (uri, title, description, text_content, tags_json)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                doc.uri,
+                doc.title,
+                doc.description,
+                doc.text_content,
+                doc.tags_json
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Saves extracted reader HTML and plain text fallback for a document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NotFound`] if the document does not exist.
+    pub fn update_extracted_content(
+        &self,
+        uri: &str,
+        sanitized_html: &str,
+        text_content: &str,
+    ) -> Result<(), AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let changed = conn.execute(
+            "UPDATE documents
+             SET extracted_html = ?1,
+                 text_content = COALESCE(NULLIF(text_content, ''), ?2)
+             WHERE uri = ?3",
+            params![sanitized_html, text_content, uri],
         )?;
         if changed == 0 {
             return Err(AppError::NotFound(uri.to_string()));

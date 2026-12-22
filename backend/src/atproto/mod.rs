@@ -1,0 +1,316 @@
+use serde::Deserialize;
+use url::Url;
+
+use crate::error::AppError;
+use crate::lang::detect_lang;
+
+const PUBLIC_API_BASE: &str = "https://public.api.bsky.app";
+const PLC_DIRECTORY_BASE: &str = "https://plc.directory";
+
+/// Resolved AT Protocol actor identity.
+#[derive(Debug, Clone)]
+pub struct ResolvedActor {
+    pub did: String,
+    pub pds_url: String,
+}
+
+/// Publication parsed from `site.standard.publication`.
+#[derive(Debug, Clone)]
+pub struct RemotePublication {
+    pub uri: String,
+    pub author_did: String,
+    pub url: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub show_in_discover: Option<bool>,
+}
+
+/// Document parsed from `site.standard.document`.
+#[derive(Debug, Clone)]
+pub struct RemoteDocument {
+    pub uri: String,
+    pub cid: Option<String>,
+    pub author_did: String,
+    pub site_ref: String,
+    pub source_domain: Option<String>,
+    pub title: String,
+    pub path: Option<String>,
+    pub canonical_url: Option<String>,
+    pub description: Option<String>,
+    pub content_type: Option<String>,
+    pub content_json: Option<String>,
+    pub text_content: Option<String>,
+    pub published_at: String,
+    pub lang: Option<String>,
+    pub tags_json: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResolveHandleResponse {
+    did: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DidDocument {
+    service: Option<Vec<DidService>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DidService {
+    id: String,
+    #[serde(rename = "serviceEndpoint")]
+    service_endpoint: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListRecordsResponse {
+    records: Vec<RecordEnvelope>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RecordEnvelope {
+    uri: String,
+    cid: Option<String>,
+    value: serde_json::Value,
+}
+
+/// Resolves a handle or DID to its DID and PDS endpoint.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if resolution fails or no PDS endpoint is found.
+pub async fn resolve_actor(
+    client: &reqwest::Client,
+    handle_or_did: &str,
+) -> Result<ResolvedActor, AppError> {
+    let trimmed = handle_or_did.trim().trim_start_matches('@');
+    let did = if trimmed.starts_with("did:") {
+        trimmed.to_string()
+    } else {
+        let resp: ResolveHandleResponse = client
+            .get(format!(
+                "{PUBLIC_API_BASE}/xrpc/com.atproto.identity.resolveHandle"
+            ))
+            .query(&[("handle", trimmed)])
+            .send()
+            .await
+            .map_err(|err| AppError::Network(err.to_string()))?
+            .error_for_status()
+            .map_err(|err| AppError::Network(err.to_string()))?
+            .json()
+            .await
+            .map_err(|err| AppError::Network(err.to_string()))?;
+        resp.did
+    };
+
+    let pds_url = if did.starts_with("did:plc:") {
+        let doc: DidDocument = client
+            .get(format!("{PLC_DIRECTORY_BASE}/{did}"))
+            .send()
+            .await
+            .map_err(|err| AppError::Network(err.to_string()))?
+            .error_for_status()
+            .map_err(|err| AppError::Network(err.to_string()))?
+            .json()
+            .await
+            .map_err(|err| AppError::Network(err.to_string()))?;
+        doc.service
+            .unwrap_or_default()
+            .into_iter()
+            .find(|svc| svc.id == "#atproto_pds")
+            .map(|svc| svc.service_endpoint)
+            .ok_or_else(|| AppError::Network(format!("no #atproto_pds service for {did}")))?
+    } else if let Some(domain) = did.strip_prefix("did:web:") {
+        let doc: DidDocument = client
+            .get(format!("https://{domain}/.well-known/did.json"))
+            .send()
+            .await
+            .map_err(|err| AppError::Network(err.to_string()))?
+            .error_for_status()
+            .map_err(|err| AppError::Network(err.to_string()))?
+            .json()
+            .await
+            .map_err(|err| AppError::Network(err.to_string()))?;
+        doc.service
+            .unwrap_or_default()
+            .into_iter()
+            .find(|svc| svc.id == "#atproto_pds")
+            .map(|svc| svc.service_endpoint)
+            .ok_or_else(|| AppError::Network(format!("no #atproto_pds service for {did}")))?
+    } else {
+        return Err(AppError::Network(format!("unsupported DID method: {did}")));
+    };
+
+    Ok(ResolvedActor { did, pds_url })
+}
+
+/// Fetches `site.standard.publication` records for the resolved actor.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the XRPC call fails.
+pub async fn list_publications(
+    client: &reqwest::Client,
+    actor: &ResolvedActor,
+) -> Result<Vec<RemotePublication>, AppError> {
+    let url = format!(
+        "{}/xrpc/com.atproto.repo.listRecords",
+        actor.pds_url.trim_end_matches('/')
+    );
+    let resp: ListRecordsResponse = client
+        .get(url)
+        .query(&[
+            ("repo", actor.did.as_str()),
+            ("collection", "site.standard.publication"),
+            ("limit", "100"),
+        ])
+        .send()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .json()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?;
+
+    let mut out = Vec::new();
+    for env in resp.records {
+        let Some(pub_url) = env.value.get("url").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(name) = env.value.get("name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let description = env
+            .value
+            .get("description")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let show_in_discover = env
+            .value
+            .get("preferences")
+            .and_then(|p| p.get("showInDiscover"))
+            .and_then(serde_json::Value::as_bool);
+
+        out.push(RemotePublication {
+            uri: env.uri,
+            author_did: actor.did.clone(),
+            url: pub_url.to_string(),
+            name: name.to_string(),
+            description,
+            show_in_discover,
+        });
+    }
+
+    Ok(out)
+}
+
+/// Fetches `site.standard.document` records for the resolved actor across all publications.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the XRPC call fails.
+pub async fn list_documents(
+    client: &reqwest::Client,
+    actor: &ResolvedActor,
+    publications: &[RemotePublication],
+) -> Result<Vec<RemoteDocument>, AppError> {
+    let url = format!(
+        "{}/xrpc/com.atproto.repo.listRecords",
+        actor.pds_url.trim_end_matches('/')
+    );
+    let resp: ListRecordsResponse = client
+        .get(url)
+        .query(&[
+            ("repo", actor.did.as_str()),
+            ("collection", "site.standard.document"),
+            ("limit", "100"),
+        ])
+        .send()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .json()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?;
+
+    let mut out = Vec::new();
+    for env in resp.records {
+        let Some(site_ref) = env.value.get("site").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(title) = env.value.get("title").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(published_at) = env.value.get("publishedAt").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let path = env
+            .value
+            .get("path")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let description = env
+            .value
+            .get("description")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let text_content = env
+            .value
+            .get("textContent")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let content_val = env.value.get("content");
+        let content_type = content_val
+            .and_then(|c| c.get("$type"))
+            .and_then(|t| t.as_str())
+            .map(str::to_string);
+        let content_json = content_val.map(std::string::ToString::to_string);
+        let tags_json = env.value.get("tags").map(std::string::ToString::to_string);
+
+        let base_url = if site_ref.starts_with("http://") || site_ref.starts_with("https://") {
+            Some(site_ref.to_string())
+        } else {
+            publications
+                .iter()
+                .find(|p| p.uri == site_ref)
+                .map(|p| p.url.clone())
+        };
+        let canonical_url = match (base_url.as_deref(), path.as_deref()) {
+            (Some(base), Some(p)) => Some(format!("{}{}", base.trim_end_matches('/'), p)),
+            (Some(base), None) => Some(base.to_string()),
+            _ => None,
+        };
+        let source_domain = canonical_url
+            .as_deref()
+            .and_then(|u| Url::parse(u).ok())
+            .and_then(|u| u.host_str().map(str::to_string));
+
+        let lang_source = text_content
+            .as_deref()
+            .or(description.as_deref())
+            .unwrap_or(title);
+        let lang = detect_lang(lang_source);
+
+        out.push(RemoteDocument {
+            uri: env.uri,
+            cid: env.cid,
+            author_did: actor.did.clone(),
+            site_ref: site_ref.to_string(),
+            source_domain,
+            title: title.to_string(),
+            path,
+            canonical_url,
+            description,
+            content_type,
+            content_json,
+            text_content,
+            published_at: published_at.to_string(),
+            lang,
+            tags_json,
+        });
+    }
+
+    Ok(out)
+}

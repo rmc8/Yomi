@@ -19,6 +19,14 @@ pub enum AppError {
     /// Filesystem or path resolution error.
     #[error("io error: {0}")]
     Io(String),
+
+    /// Network / XRPC request error.
+    #[error("network error: {0}")]
+    Network(String),
+
+    /// Invalid or disallowed URL.
+    #[error("invalid url: {0}")]
+    InvalidUrl(String),
 }
 
 /// Serializable IPC error payload (`{ code, message }`).
@@ -39,6 +47,8 @@ impl AppError {
             Self::NotFound(_) => "NOT_FOUND",
             Self::Lock => "LOCK_ERROR",
             Self::Io(_) => "IO_ERROR",
+            Self::Network(_) => "NETWORK_ERROR",
+            Self::InvalidUrl(_) => "INVALID_URL",
         }
     }
 }

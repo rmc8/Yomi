@@ -1,6 +1,9 @@
+pub mod atproto;
 pub mod commands;
 pub mod db;
 pub mod error;
+pub mod lang;
+pub mod reader;
 
 use tauri::Manager;
 
@@ -23,7 +26,12 @@ pub fn run() {
                 .join("yomi.db");
             let db = Database::open(&db_path)?;
             db.seed_mock_data_if_empty()?;
+            let http = reqwest::Client::builder()
+                .user_agent(concat!("Yomi/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .map_err(|err| format!("failed to build http client: {err}"))?;
             app.manage(db);
+            app.manage(http);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -34,6 +42,8 @@ pub fn run() {
             commands::documents_set_read,
             commands::documents_set_bookmark,
             commands::documents_set_scroll,
+            commands::documents_sync_actor,
+            commands::documents_fetch_reader,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
