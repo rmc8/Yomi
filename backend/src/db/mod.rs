@@ -334,7 +334,7 @@ impl Database {
             let escaped = format!("\"{}\"", query.replace('"', "\"\""));
             let sql = if now_cutoff.is_some() {
                 "SELECT d.uri, d.author_did, d.site_ref, d.source_domain, d.title, d.canonical_url,
-                        d.description, d.text_content, d.extracted_html, d.published_at, d.lang, d.tags_json,
+                        d.description, NULL AS text_content, NULL AS extracted_html, d.published_at, d.lang, d.tags_json,
                         d.is_read, d.is_bookmarked, d.bookmarked_at, d.scroll_position, d.synced_at
                  FROM documents d
                  INNER JOIN documents_fts f ON d.uri = f.uri
@@ -343,7 +343,7 @@ impl Database {
                  LIMIT ?3"
             } else {
                 "SELECT d.uri, d.author_did, d.site_ref, d.source_domain, d.title, d.canonical_url,
-                        d.description, d.text_content, d.extracted_html, d.published_at, d.lang, d.tags_json,
+                        d.description, NULL AS text_content, NULL AS extracted_html, d.published_at, d.lang, d.tags_json,
                         d.is_read, d.is_bookmarked, d.bookmarked_at, d.scroll_position, d.synced_at
                  FROM documents d
                  INNER JOIN documents_fts f ON d.uri = f.uri
@@ -363,7 +363,7 @@ impl Database {
             let pattern = format!("%{query}%");
             let sql = if now_cutoff.is_some() {
                 "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
-                        description, text_content, extracted_html, published_at, lang, tags_json,
+                        description, NULL AS text_content, NULL AS extracted_html, published_at, lang, tags_json,
                         is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
                  FROM documents
                  WHERE (title LIKE ?1
@@ -375,7 +375,7 @@ impl Database {
                  LIMIT ?3"
             } else {
                 "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
-                        description, text_content, extracted_html, published_at, lang, tags_json,
+                        description, NULL AS text_content, NULL AS extracted_html, published_at, lang, tags_json,
                         is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
                  FROM documents
                  WHERE title LIKE ?1

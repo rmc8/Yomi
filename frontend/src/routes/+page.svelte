@@ -38,10 +38,18 @@
   } from "$lib/api";
   import type { ActorSearchResult, DocumentFilter, DocumentRecord } from "$lib/types";
 
+  const SUPPORTED_LANGS = new Set(["ja", "en", "ko", "es", "pt", "fr", "de"]);
+
+  function detectDefaultLang(): string {
+    if (typeof navigator === "undefined") return "all";
+    const code = navigator.language?.slice(0, 2).toLowerCase();
+    return code && SUPPORTED_LANGS.has(code) ? code : "all";
+  }
+
   let documents = $state<DocumentRecord[]>([]);
   let selectedUri = $state<string | null>(null);
   let activeTab = $state<"all" | "unread" | "bookmarked">("all");
-  let langFilter = $state<string>("all");
+  let langFilter = $state<string>(detectDefaultLang());
   let searchQuery = $state("");
   let loading = $state(false);
   let errorMessage = $state<string | null>(null);
@@ -448,7 +456,7 @@
     <!-- Library / List Mode (wide, scannable, centered) -->
     <header class="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border px-6">
       <div class="flex items-center gap-2.5">
-        <img src="/yomi_logo.svg" alt="Yomi" class="h-9 w-auto" />
+        <img src="/favicon.png" alt="Yomi" class="size-8 rounded-md" />
         <span class="text-base font-medium tracking-tight">Yomi</span>
       </div>
 
@@ -510,13 +518,13 @@
               onchange={() => void refreshList()}
             >
               <option value="all">すべての言語</option>
-              <option value="ja">JA</option>
-              <option value="en">EN</option>
-              <option value="ko">KO</option>
-              <option value="es">ES</option>
-              <option value="pt">PT</option>
-              <option value="fr">FR</option>
-              <option value="de">DE</option>
+              <option value="ja">日本語 (JA)</option>
+              <option value="en">English (EN)</option>
+              <option value="ko">한국어 (KO)</option>
+              <option value="es">Español (ES)</option>
+              <option value="pt">Português (PT)</option>
+              <option value="fr">Français (FR)</option>
+              <option value="de">Deutsch (DE)</option>
             </select>
             <form
               class="flex w-full max-w-xs items-center gap-2 sm:w-64"
