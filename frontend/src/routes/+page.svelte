@@ -450,7 +450,29 @@
             <span>{formatDate(selectedDoc.published_at)}</span>
             {#if selectedDoc.author_handle}
               <span>·</span>
-              <span class="font-medium text-foreground/80">@{selectedDoc.author_handle}</span>
+              <button
+                type="button"
+                class="font-medium text-foreground/80 underline-offset-4 hover:underline"
+                onclick={() => {
+                  const target = selectedDoc?.author_handle ?? selectedDoc?.author_did;
+                  if (target) void openUrl(`https://bsky.app/profile/${target}`);
+                }}
+              >
+                @{selectedDoc.author_handle}
+              </button>
+            {:else if selectedDoc.author_did}
+              <span>·</span>
+              <button
+                type="button"
+                class="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                onclick={() => {
+                  if (selectedDoc?.author_did) {
+                    void openUrl(`https://bsky.app/profile/${selectedDoc.author_did}`);
+                  }
+                }}
+              >
+                Bluesky
+              </button>
             {/if}
             {#if selectedDoc.lang}
               <Badge variant="secondary" class="px-1.5 py-0 text-[11px] uppercase">
@@ -695,13 +717,7 @@
                   onclick={() => void openDoc(doc)}
                 >
                   <div class="flex items-start justify-between gap-4">
-                    <div class="flex min-w-0 flex-1 items-start gap-2.5">
-                      {#if !doc.is_read}
-                        <span
-                          class="mt-2 size-1.5 shrink-0 rounded-full bg-primary"
-                          aria-label="未読"
-                        ></span>
-                      {/if}
+                    <div class="flex min-w-0 flex-1 items-start">
                       <h2
                         class={cn(
                           "line-clamp-2 text-base font-medium leading-snug tracking-tight",
@@ -724,22 +740,12 @@
                   </div>
 
                   {#if doc.description}
-                    <p
-                      class={cn(
-                        "line-clamp-2 text-sm leading-relaxed text-muted-foreground",
-                        !doc.is_read && "pl-4"
-                      )}
-                    >
+                    <p class="line-clamp-2 text-sm leading-relaxed text-muted-foreground">
                       {doc.description}
                     </p>
                   {/if}
 
-                  <div
-                    class={cn(
-                      "flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums",
-                      !doc.is_read && "pl-4"
-                    )}
-                  >
+                  <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
                     <span class="font-medium text-foreground/75">
                       {doc.source_domain ?? "unknown"}
                     </span>
