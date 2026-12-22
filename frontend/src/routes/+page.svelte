@@ -548,7 +548,18 @@
           <Separator />
           <div class="flex flex-wrap gap-2">
             {#each parseTags(selectedDoc.tags_json) as tag (tag)}
-              <Badge variant="outline">#{tag}</Badge>
+              <button
+                type="button"
+                class="transition-opacity hover:opacity-75"
+                onclick={() => {
+                  searchQuery = tag;
+                  activeTab = "discover";
+                  backToList();
+                  void refreshList();
+                }}
+              >
+                <Badge variant="outline">#{tag}</Badge>
+              </button>
             {/each}
           </div>
         {/if}
