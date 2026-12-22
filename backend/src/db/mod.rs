@@ -17,6 +17,7 @@ pub struct Database {
 pub struct DocumentRecord {
     pub uri: String,
     pub author_did: String,
+    pub author_handle: Option<String>,
     pub site_ref: String,
     pub source_domain: Option<String>,
     pub title: String,
@@ -75,6 +76,7 @@ CREATE TABLE IF NOT EXISTS documents (
     uri TEXT PRIMARY KEY,
     cid TEXT,
     author_did TEXT NOT NULL,
+    author_handle TEXT,
     site_ref TEXT NOT NULL,
     source_domain TEXT,
     title TEXT NOT NULL,
@@ -175,6 +177,8 @@ impl Database {
     fn init(&self) -> Result<(), AppError> {
         let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
         conn.execute_batch(SCHEMA_SQL)?;
+        // Safe migration for existing databases created before `author_handle`.
+        let _ = conn.execute("ALTER TABLE documents ADD COLUMN author_handle TEXT", []);
         Ok(())
     }
 
@@ -276,7 +280,7 @@ impl Database {
         let offset = i64::from(filter.offset.unwrap_or(0));
 
         let mut sql = String::from(
-            "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
+            "SELECT uri, author_did, author_handle, site_ref, source_domain, title, canonical_url,
                     description, NULL AS text_content, NULL AS extracted_html, published_at, lang, tags_json,
                     is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
              FROM documents WHERE 1=1",
@@ -348,7 +352,7 @@ impl Database {
         let rows = if query.chars().count() >= 3 {
             let escaped = format!("\"{}\"", query.replace('"', "\"\""));
             let sql = if now_cutoff.is_some() {
-                "SELECT d.uri, d.author_did, d.site_ref, d.source_domain, d.title, d.canonical_url,
+                "SELECT d.uri, d.author_did, d.author_handle, d.site_ref, d.source_domain, d.title, d.canonical_url,
                         d.description, NULL AS text_content, NULL AS extracted_html, d.published_at, d.lang, d.tags_json,
                         d.is_read, d.is_bookmarked, d.bookmarked_at, d.scroll_position, d.synced_at
                  FROM documents d
@@ -357,7 +361,7 @@ impl Database {
                  ORDER BY datetime(d.published_at) DESC
                  LIMIT ?3"
             } else {
-                "SELECT d.uri, d.author_did, d.site_ref, d.source_domain, d.title, d.canonical_url,
+                "SELECT d.uri, d.author_did, d.author_handle, d.site_ref, d.source_domain, d.title, d.canonical_url,
                         d.description, NULL AS text_content, NULL AS extracted_html, d.published_at, d.lang, d.tags_json,
                         d.is_read, d.is_bookmarked, d.bookmarked_at, d.scroll_position, d.synced_at
                  FROM documents d
@@ -377,7 +381,7 @@ impl Database {
         } else {
             let pattern = format!("%{query}%");
             let sql = if now_cutoff.is_some() {
-                "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
+                "SELECT uri, author_did, author_handle, site_ref, source_domain, title, canonical_url,
                         description, NULL AS text_content, NULL AS extracted_html, published_at, lang, tags_json,
                         is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
                  FROM documents
@@ -389,7 +393,7 @@ impl Database {
                  ORDER BY datetime(published_at) DESC
                  LIMIT ?3"
             } else {
-                "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
+                "SELECT uri, author_did, author_handle, site_ref, source_domain, title, canonical_url,
                         description, NULL AS text_content, NULL AS extracted_html, published_at, lang, tags_json,
                         is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
                  FROM documents
@@ -422,7 +426,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
         let record = conn
             .query_row(
-                "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
+                "SELECT uri, author_did, author_handle, site_ref, source_domain, title, canonical_url,
                         description, text_content, extracted_html, published_at, lang, tags_json,
                         is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
                  FROM documents WHERE uri = ?1",
@@ -443,7 +447,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
         let record = conn
             .query_row(
-                "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
+                "SELECT uri, author_did, author_handle, site_ref, source_domain, title, canonical_url,
                         description, text_content, extracted_html, published_at, lang, tags_json,
                         is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
                  FROM documents ORDER BY RANDOM() LIMIT 1",
@@ -564,12 +568,13 @@ impl Database {
         for doc in docs {
             tx.execute(
                 "INSERT INTO documents (
-                    uri, cid, author_did, site_ref, source_domain, title, path, canonical_url,
+                    uri, cid, author_did, author_handle, site_ref, source_domain, title, path, canonical_url,
                     description, content_type, content_json, text_content, published_at, lang,
                     tags_json, synced_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
                  ON CONFLICT(uri) DO UPDATE SET
                     cid = excluded.cid,
+                    author_handle = COALESCE(excluded.author_handle, documents.author_handle),
                     site_ref = excluded.site_ref,
                     source_domain = excluded.source_domain,
                     title = excluded.title,
@@ -587,6 +592,7 @@ impl Database {
                     doc.uri,
                     doc.cid,
                     doc.author_did,
+                    doc.author_handle,
                     doc.site_ref,
                     doc.source_domain,
                     doc.title,
@@ -709,26 +715,27 @@ impl Database {
 }
 
 fn map_document(row: &Row<'_>) -> rusqlite::Result<DocumentRecord> {
-    let is_read: i32 = row.get(12)?;
-    let is_bookmarked: i32 = row.get(13)?;
+    let is_read: i32 = row.get(13)?;
+    let is_bookmarked: i32 = row.get(14)?;
     Ok(DocumentRecord {
         uri: row.get(0)?,
         author_did: row.get(1)?,
-        site_ref: row.get(2)?,
-        source_domain: row.get(3)?,
-        title: row.get(4)?,
-        canonical_url: row.get(5)?,
-        description: row.get(6)?,
-        text_content: row.get(7)?,
-        extracted_html: row.get(8)?,
-        published_at: row.get(9)?,
-        lang: row.get(10)?,
-        tags_json: row.get(11)?,
+        author_handle: row.get(2)?,
+        site_ref: row.get(3)?,
+        source_domain: row.get(4)?,
+        title: row.get(5)?,
+        canonical_url: row.get(6)?,
+        description: row.get(7)?,
+        text_content: row.get(8)?,
+        extracted_html: row.get(9)?,
+        published_at: row.get(10)?,
+        lang: row.get(11)?,
+        tags_json: row.get(12)?,
         is_read: is_read != 0,
         is_bookmarked: is_bookmarked != 0,
-        bookmarked_at: row.get(14)?,
-        scroll_position: row.get(15)?,
-        synced_at: row.get(16)?,
+        bookmarked_at: row.get(15)?,
+        scroll_position: row.get(16)?,
+        synced_at: row.get(17)?,
     })
 }
 

@@ -13,6 +13,7 @@ const STANDARD_READER_API_BASE: &str = "https://standard-reader.app/xrpc";
 #[derive(Debug, Clone)]
 pub struct ResolvedActor {
     pub did: String,
+    pub handle: Option<String>,
     pub pds_url: String,
 }
 
@@ -33,6 +34,7 @@ pub struct RemoteDocument {
     pub uri: String,
     pub cid: Option<String>,
     pub author_did: String,
+    pub author_handle: Option<String>,
     pub site_ref: String,
     pub source_domain: Option<String>,
     pub title: String,
@@ -147,8 +149,8 @@ pub async fn resolve_actor(
     handle_or_did: &str,
 ) -> Result<ResolvedActor, AppError> {
     let trimmed = handle_or_did.trim().trim_start_matches('@');
-    let did = if trimmed.starts_with("did:") {
-        trimmed.to_string()
+    let (did, handle) = if trimmed.starts_with("did:") {
+        (trimmed.to_string(), None)
     } else {
         let resp: ResolveHandleResponse = client
             .get(format!(
@@ -163,7 +165,7 @@ pub async fn resolve_actor(
             .json()
             .await
             .map_err(|err| AppError::Network(err.to_string()))?;
-        resp.did
+        (resp.did, Some(trimmed.to_string()))
     };
 
     let pds_url = if did.starts_with("did:plc:") {
@@ -204,7 +206,11 @@ pub async fn resolve_actor(
         return Err(AppError::Network(format!("unsupported DID method: {did}")));
     };
 
-    Ok(ResolvedActor { did, pds_url })
+    Ok(ResolvedActor {
+        did,
+        handle,
+        pds_url,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -233,6 +239,8 @@ struct StandardReaderItem {
     published_at: String,
     #[serde(rename = "publicationUri")]
     publication_uri: Option<String>,
+    #[serde(rename = "publicationOwnerHandle")]
+    publication_owner_handle: Option<String>,
     tags: Option<Vec<String>>,
 }
 
@@ -287,6 +295,7 @@ pub async fn search_standard_reader_documents(
             uri: item.uri,
             cid: None,
             author_did: item.did,
+            author_handle: item.publication_owner_handle,
             site_ref,
             source_domain,
             title,
@@ -392,6 +401,7 @@ pub async fn fetch_discover_documents(
             uri,
             cid: None,
             author_did: entry.did,
+            author_handle: None,
             site_ref: site_ref.to_string(),
             source_domain,
             title: repair_mojibake(title),
@@ -574,6 +584,7 @@ pub async fn list_documents(
             uri: env.uri,
             cid: env.cid,
             author_did: actor.did.clone(),
+            author_handle: actor.handle.clone(),
             site_ref: site_ref.to_string(),
             source_domain,
             title: repair_mojibake(title),

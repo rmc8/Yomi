@@ -445,6 +445,10 @@
         <div class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
             <span>{formatDate(selectedDoc.published_at)}</span>
+            {#if selectedDoc.author_handle}
+              <span>·</span>
+              <span class="font-medium text-foreground/80">@{selectedDoc.author_handle}</span>
+            {/if}
             {#if selectedDoc.lang}
               <Badge variant="secondary" class="px-1.5 py-0 text-[11px] uppercase">
                 {selectedDoc.lang}
@@ -693,6 +697,10 @@
                     <span class="font-medium text-foreground/75">
                       {doc.source_domain ?? "unknown"}
                     </span>
+                    {#if doc.author_handle}
+                      <span>·</span>
+                      <span>@{doc.author_handle}</span>
+                    {/if}
                     <span>·</span>
                     <span>約 {estimateMinutes(doc.text_content)} 分</span>
                     {#if doc.lang}

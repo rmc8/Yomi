@@ -1,6 +1,7 @@
 export interface DocumentRecord {
   uri: string;
   author_did: string;
+  author_handle: string | null;
   site_ref: string;
   source_domain: string | null;
   title: string;
