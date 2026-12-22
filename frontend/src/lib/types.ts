@@ -7,6 +7,7 @@ export interface DocumentRecord {
   canonical_url: string | null;
   description: string | null;
   text_content: string | null;
+  extracted_html: string | null;
   published_at: string;
   lang: string | null;
   tags_json: string | null;

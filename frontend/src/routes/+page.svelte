@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { marked } from "marked";
+  import DOMPurify from "dompurify";
   import { cn } from "$lib/utils";
   import { Button } from "$lib/components/ui/button";
   import { Input } from "$lib/components/ui/input";
@@ -8,6 +10,7 @@
   import { Skeleton } from "$lib/components/ui/skeleton";
   import * as Alert from "$lib/components/ui/alert";
   import * as AlertDialog from "$lib/components/ui/alert-dialog";
+  import * as Dialog from "$lib/components/ui/dialog";
   import * as Empty from "$lib/components/ui/empty";
   import * as Tabs from "$lib/components/ui/tabs";
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -18,13 +21,16 @@
   import BookOpenIcon from "@lucide/svelte/icons/book-open";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import {
+    fetchReader,
     listDocuments,
     randomDocument,
     searchDocuments,
     setBookmark,
     setRead,
-    setScrollPosition
+    setScrollPosition,
+    syncActor
   } from "$lib/api";
   import type { DocumentFilter, DocumentRecord } from "$lib/types";
 
@@ -35,6 +41,11 @@
   let loading = $state(false);
   let errorMessage = $state<string | null>(null);
   let confirmRemoveBookmarkOpen = $state(false);
+  let syncDialogOpen = $state(false);
+  let syncHandle = $state("");
+  let syncing = $state(false);
+  let syncStatus = $state<string | null>(null);
+  let extractingReader = $state(false);
   let readerPane: HTMLElement | undefined = $state();
   let scrollProgress = $state(0);
   let scrollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -136,6 +147,39 @@
     }
   }
 
+  async function handleSync() {
+    const target = syncHandle.trim();
+    if (!target) return;
+    syncing = true;
+    syncStatus = null;
+    try {
+      const count = await syncActor(target);
+      syncStatus = `${count} 件の記事を同期しました`;
+      await refreshList();
+    } catch (err) {
+      syncStatus = `同期に失敗しました: ${String(err)}`;
+    } finally {
+      syncing = false;
+    }
+  }
+
+  async function handleFetchReader() {
+    if (!selectedDoc) return;
+    extractingReader = true;
+    errorMessage = null;
+    try {
+      const updated = await fetchReader(selectedDoc.uri);
+      const idx = documents.findIndex((d) => d.uri === updated.uri);
+      if (idx >= 0) {
+        documents[idx] = updated;
+      }
+    } catch (err) {
+      errorMessage = String(err);
+    } finally {
+      extractingReader = false;
+    }
+  }
+
   function handleScroll() {
     if (!selectedDoc || !readerPane) return;
     const uri = selectedDoc.uri;
@@ -172,6 +216,66 @@
   function estimateMinutes(text: string | null): number {
     if (!text) return 1;
     return Math.max(1, Math.round(text.length / 400));
+  }
+
+  const renderedCache = new Map<string, string>();
+
+  function resolveUrl(raw: string, base: string | null): string {
+    if (!base || !raw) return raw;
+    if (/^(https?:|mailto:|#|data:)/i.test(raw)) return raw;
+    try {
+      return new URL(raw, base).toString();
+    } catch {
+      return raw;
+    }
+  }
+
+  function renderBody(doc: DocumentRecord): string {
+    const cacheKey = `${doc.uri}|${doc.synced_at}|${doc.extracted_html ? "html" : "md"}`;
+    const cached = renderedCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+
+    let rawHtml = "";
+    if (doc.extracted_html) {
+      rawHtml = doc.extracted_html;
+    } else if (doc.text_content) {
+      const normalized = doc.text_content.replace(
+        /^```([a-zA-Z0-9_-]+):([^\n]+)$/gm,
+        (_, lang: string, title: string) =>
+          `<div class="code-title">${title.trim()}</div>\n\`\`\`${lang}`
+      );
+      rawHtml = marked.parse(normalized, { async: false, breaks: true });
+    }
+
+    const sanitized = DOMPurify.sanitize(rawHtml, {
+      ADD_ATTR: ["target", "rel", "loading"]
+    });
+
+    let finalHtml = sanitized;
+    if (typeof DOMParser !== "undefined") {
+      const parsed = new DOMParser().parseFromString(sanitized, "text/html");
+      const base = doc.canonical_url ?? (doc.source_domain ? `https://${doc.source_domain}` : null);
+      for (const img of parsed.querySelectorAll("img")) {
+        const src = img.getAttribute("src");
+        if (src) img.setAttribute("src", resolveUrl(src, base));
+        img.setAttribute("loading", "lazy");
+      }
+      for (const a of parsed.querySelectorAll("a")) {
+        const href = a.getAttribute("href");
+        if (href) {
+          const abs = resolveUrl(href, base);
+          a.setAttribute("href", abs);
+          if (/^https?:/i.test(abs)) {
+            a.setAttribute("target", "_blank");
+            a.setAttribute("rel", "noopener noreferrer");
+          }
+        }
+      }
+      finalHtml = parsed.body.innerHTML;
+    }
+
+    renderedCache.set(cacheKey, finalHtml);
+    return finalHtml;
   }
 
   onMount(() => {
@@ -214,6 +318,15 @@
         </Button>
 
         {#if selectedDoc.canonical_url}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={extractingReader}
+            onclick={handleFetchReader}
+          >
+            <RefreshCwIcon data-icon="inline-start" />
+            {extractingReader ? "抽出中..." : "本文を取得"}
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -267,12 +380,8 @@
 
         <Separator />
 
-        <div class="flex flex-col gap-6 text-[16px] leading-[2] tracking-[0.01em]">
-          {#each (selectedDoc.text_content ?? "").split("\n\n") as paragraph, idx (idx)}
-            {#if paragraph.trim()}
-              <p>{paragraph}</p>
-            {/if}
-          {/each}
+        <div class="prose-yomi">
+          {@html renderBody(selectedDoc)}
         </div>
 
         {#if parseTags(selectedDoc.tags_json).length > 0}
@@ -306,10 +415,16 @@
         </Tabs.List>
       </Tabs.Root>
 
-      <Button variant="outline" size="sm" onclick={handleRandom}>
-        <ShuffleIcon data-icon="inline-start" />
-        ランダムに1本
-      </Button>
+      <div class="flex items-center gap-2">
+        <Button variant="outline" size="sm" onclick={() => (syncDialogOpen = true)}>
+          <RefreshCwIcon data-icon="inline-start" />
+          PDS同期
+        </Button>
+        <Button variant="outline" size="sm" onclick={handleRandom}>
+          <ShuffleIcon data-icon="inline-start" />
+          ランダムに1本
+        </Button>
+      </div>
     </header>
 
     <main class="flex-1 overflow-y-auto">
@@ -472,3 +587,43 @@
     </AlertDialog.Footer>
   </AlertDialog.Content>
 </AlertDialog.Root>
+
+<Dialog.Root bind:open={syncDialogOpen}>
+  <Dialog.Content>
+    <Dialog.Header>
+      <Dialog.Title>PDS から記事を同期</Dialog.Title>
+      <Dialog.Description>
+        handle または DID を入力すると、Standard.site の公開レコードを取得してローカル DB に保存します。
+      </Dialog.Description>
+    </Dialog.Header>
+
+    <form
+      class="flex flex-col gap-3"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void handleSync();
+      }}
+    >
+      <Input
+        placeholder="例: k.rmc-8.com または did:plc:..."
+        autocapitalize="none"
+        autocorrect="off"
+        autocomplete="off"
+        spellcheck={false}
+        bind:value={syncHandle}
+      />
+      {#if syncStatus}
+        <p class="text-sm text-muted-foreground">{syncStatus}</p>
+      {/if}
+      <Dialog.Footer>
+        <Button type="button" variant="outline" onclick={() => (syncDialogOpen = false)}>
+          閉じる
+        </Button>
+        <Button type="submit" disabled={syncing}>
+          <RefreshCwIcon data-icon="inline-start" />
+          {syncing ? "同期中..." : "同期する"}
+        </Button>
+      </Dialog.Footer>
+    </form>
+  </Dialog.Content>
+</Dialog.Root>

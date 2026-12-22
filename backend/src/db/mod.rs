@@ -23,6 +23,7 @@ pub struct DocumentRecord {
     pub canonical_url: Option<String>,
     pub description: Option<String>,
     pub text_content: Option<String>,
+    pub extracted_html: Option<String>,
     pub published_at: String,
     pub lang: Option<String>,
     pub tags_json: Option<String>,
@@ -270,7 +271,7 @@ impl Database {
 
         let mut sql = String::from(
             "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
-                    description, text_content, published_at, lang, tags_json,
+                    description, text_content, extracted_html, published_at, lang, tags_json,
                     is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
              FROM documents WHERE 1=1",
         );
@@ -333,7 +334,7 @@ impl Database {
             let escaped = format!("\"{}\"", query.replace('"', "\"\""));
             let sql = if now_cutoff.is_some() {
                 "SELECT d.uri, d.author_did, d.site_ref, d.source_domain, d.title, d.canonical_url,
-                        d.description, d.text_content, d.published_at, d.lang, d.tags_json,
+                        d.description, d.text_content, d.extracted_html, d.published_at, d.lang, d.tags_json,
                         d.is_read, d.is_bookmarked, d.bookmarked_at, d.scroll_position, d.synced_at
                  FROM documents d
                  INNER JOIN documents_fts f ON d.uri = f.uri
@@ -342,7 +343,7 @@ impl Database {
                  LIMIT ?3"
             } else {
                 "SELECT d.uri, d.author_did, d.site_ref, d.source_domain, d.title, d.canonical_url,
-                        d.description, d.text_content, d.published_at, d.lang, d.tags_json,
+                        d.description, d.text_content, d.extracted_html, d.published_at, d.lang, d.tags_json,
                         d.is_read, d.is_bookmarked, d.bookmarked_at, d.scroll_position, d.synced_at
                  FROM documents d
                  INNER JOIN documents_fts f ON d.uri = f.uri
@@ -362,7 +363,7 @@ impl Database {
             let pattern = format!("%{query}%");
             let sql = if now_cutoff.is_some() {
                 "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
-                        description, text_content, published_at, lang, tags_json,
+                        description, text_content, extracted_html, published_at, lang, tags_json,
                         is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
                  FROM documents
                  WHERE (title LIKE ?1
@@ -374,7 +375,7 @@ impl Database {
                  LIMIT ?3"
             } else {
                 "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
-                        description, text_content, published_at, lang, tags_json,
+                        description, text_content, extracted_html, published_at, lang, tags_json,
                         is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
                  FROM documents
                  WHERE title LIKE ?1
@@ -407,7 +408,7 @@ impl Database {
         let record = conn
             .query_row(
                 "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
-                        description, text_content, published_at, lang, tags_json,
+                        description, text_content, extracted_html, published_at, lang, tags_json,
                         is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
                  FROM documents WHERE uri = ?1",
                 params![uri],
@@ -428,7 +429,7 @@ impl Database {
         let record = conn
             .query_row(
                 "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
-                        description, text_content, published_at, lang, tags_json,
+                        description, text_content, extracted_html, published_at, lang, tags_json,
                         is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
                  FROM documents ORDER BY RANDOM() LIMIT 1",
                 [],
@@ -620,8 +621,8 @@ impl Database {
 }
 
 fn map_document(row: &Row<'_>) -> rusqlite::Result<DocumentRecord> {
-    let is_read: i32 = row.get(11)?;
-    let is_bookmarked: i32 = row.get(12)?;
+    let is_read: i32 = row.get(12)?;
+    let is_bookmarked: i32 = row.get(13)?;
     Ok(DocumentRecord {
         uri: row.get(0)?,
         author_did: row.get(1)?,
@@ -631,14 +632,15 @@ fn map_document(row: &Row<'_>) -> rusqlite::Result<DocumentRecord> {
         canonical_url: row.get(5)?,
         description: row.get(6)?,
         text_content: row.get(7)?,
-        published_at: row.get(8)?,
-        lang: row.get(9)?,
-        tags_json: row.get(10)?,
+        extracted_html: row.get(8)?,
+        published_at: row.get(9)?,
+        lang: row.get(10)?,
+        tags_json: row.get(11)?,
         is_read: is_read != 0,
         is_bookmarked: is_bookmarked != 0,
-        bookmarked_at: row.get(13)?,
-        scroll_position: row.get(14)?,
-        synced_at: row.get(15)?,
+        bookmarked_at: row.get(14)?,
+        scroll_position: row.get(15)?,
+        synced_at: row.get(16)?,
     })
 }
 

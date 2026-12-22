@@ -28,3 +28,11 @@ export function setBookmark(uri: string, isBookmarked: boolean): Promise<string 
 export function setScrollPosition(uri: string, position: number): Promise<void> {
   return invoke<void>("documents_set_scroll", { uri, position });
 }
+
+export function syncActor(handleOrDid: string): Promise<number> {
+  return invoke<number>("documents_sync_actor", { handleOrDid });
+}
+
+export function fetchReader(uri: string): Promise<DocumentRecord> {
+  return invoke<DocumentRecord>("documents_fetch_reader", { uri });
+}

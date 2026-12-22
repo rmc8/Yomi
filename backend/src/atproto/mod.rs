@@ -205,6 +205,15 @@ pub async fn list_publications(
     Ok(out)
 }
 
+fn extract_markpub_markdown(content_val: Option<&serde_json::Value>) -> Option<String> {
+    content_val
+        .filter(|c| c.get("$type").and_then(|t| t.as_str()) == Some("at.markpub.markdown"))
+        .and_then(|c| c.get("text"))
+        .and_then(|t| t.get("markdown"))
+        .and_then(|m| m.as_str())
+        .map(str::to_string)
+}
+
 /// Fetches `site.standard.document` records for the resolved actor across all publications.
 ///
 /// # Errors
@@ -256,16 +265,18 @@ pub async fn list_documents(
             .get("description")
             .and_then(|v| v.as_str())
             .map(str::to_string);
-        let text_content = env
-            .value
-            .get("textContent")
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
         let content_val = env.value.get("content");
         let content_type = content_val
             .and_then(|c| c.get("$type"))
             .and_then(|t| t.as_str())
             .map(str::to_string);
+        let markpub_markdown = extract_markpub_markdown(content_val);
+        let text_content = markpub_markdown.or_else(|| {
+            env.value
+                .get("textContent")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        });
         let content_json = content_val.map(std::string::ToString::to_string);
         let tags_json = env.value.get("tags").map(std::string::ToString::to_string);
 
