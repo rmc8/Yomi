@@ -40,6 +40,27 @@
   import type { ActorSearchResult, DocumentFilter, DocumentRecord } from "$lib/types";
 
   const SUPPORTED_LANGS = new Set(["ja", "en", "ko", "es", "pt", "fr", "de"]);
+  const DISCOVER_CATEGORIES = [
+    "日記",
+    "テクノロジー",
+    "ゲーム",
+    "旅行",
+    "エンタメ",
+    "アート",
+    "写真",
+    "ライフスタイル",
+    "読書",
+    "グルメ",
+    "音楽",
+    "アニメ",
+    "漫画",
+    "スポーツ",
+    "健康",
+    "ビジネス",
+    "サイエンス",
+    "教育",
+    "政治"
+  ];
 
   function detectDefaultLang(): string {
     if (typeof navigator === "undefined") return "all";
@@ -561,6 +582,24 @@
             </form>
           </div>
         </div>
+
+        {#if activeTab === "discover"}
+          <div class="flex flex-wrap gap-1.5">
+            {#each DISCOVER_CATEGORIES as cat (cat)}
+              <Button
+                variant={searchQuery === cat ? "default" : "outline"}
+                size="sm"
+                class="h-7 px-2.5 text-xs"
+                onclick={() => {
+                  searchQuery = cat;
+                  void refreshList();
+                }}
+              >
+                {cat}
+              </Button>
+            {/each}
+          </div>
+        {/if}
 
         {#if discoverNotice}
           <Alert.Root>
