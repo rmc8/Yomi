@@ -40,3 +40,7 @@ export function fetchReader(uri: string): Promise<DocumentRecord> {
 export function searchActors(query: string): Promise<ActorSearchResult[]> {
   return invoke<ActorSearchResult[]>("actors_search", { query });
 }
+
+export function fetchDiscover(limit = 30): Promise<number> {
+  return invoke<number>("documents_fetch_discover", { limit });
+}

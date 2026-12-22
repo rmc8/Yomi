@@ -6,6 +6,7 @@ use crate::lang::detect_lang;
 
 const PUBLIC_API_BASE: &str = "https://public.api.bsky.app";
 const PLC_DIRECTORY_BASE: &str = "https://plc.directory";
+const UFOS_API_BASE: &str = "https://ufos-api.microcosm.blue";
 
 /// Resolved AT Protocol actor identity.
 #[derive(Debug, Clone)]
@@ -203,6 +204,119 @@ pub async fn resolve_actor(
     };
 
     Ok(ResolvedActor { did, pds_url })
+}
+
+#[derive(Debug, Deserialize)]
+struct UfosRecordEntry {
+    did: String,
+    collection: String,
+    rkey: String,
+    record: serde_json::Value,
+}
+
+/// Fetches recent global `site.standard.document` records from Microcosm UFOs.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the request fails.
+pub async fn fetch_discover_documents(
+    client: &reqwest::Client,
+    limit: u8,
+) -> Result<Vec<RemoteDocument>, AppError> {
+    let entries: Vec<UfosRecordEntry> = client
+        .get(format!("{UFOS_API_BASE}/records"))
+        .query(&[
+            ("collection", "site.standard.document"),
+            ("limit", &limit.to_string()),
+        ])
+        .send()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .json()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?;
+
+    let mut out = Vec::new();
+    for entry in entries {
+        let Some(site_ref) = entry.record.get("site").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(title) = entry.record.get("title").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(published_at) = entry.record.get("publishedAt").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let uri = format!("at://{}/{}/{}", entry.did, entry.collection, entry.rkey);
+        let path = entry
+            .record
+            .get("path")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let description = entry
+            .record
+            .get("description")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let content_val = entry.record.get("content");
+        let content_type = content_val
+            .and_then(|c| c.get("$type"))
+            .and_then(|t| t.as_str())
+            .map(str::to_string);
+        let text_content = extract_markpub_markdown(content_val).or_else(|| {
+            entry
+                .record
+                .get("textContent")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        });
+        let content_json = content_val.map(std::string::ToString::to_string);
+        let tags_json = entry
+            .record
+            .get("tags")
+            .map(std::string::ToString::to_string);
+
+        let canonical_url = if site_ref.starts_with("http://") || site_ref.starts_with("https://") {
+            match path.as_deref() {
+                Some(p) => Some(format!("{}{}", site_ref.trim_end_matches('/'), p)),
+                None => Some(site_ref.to_string()),
+            }
+        } else {
+            None
+        };
+        let source_domain = canonical_url
+            .as_deref()
+            .and_then(|u| Url::parse(u).ok())
+            .and_then(|u| u.host_str().map(str::to_string));
+
+        let lang_source = text_content
+            .as_deref()
+            .or(description.as_deref())
+            .unwrap_or(title);
+        let lang = detect_lang(lang_source);
+
+        out.push(RemoteDocument {
+            uri,
+            cid: None,
+            author_did: entry.did,
+            site_ref: site_ref.to_string(),
+            source_domain,
+            title: title.to_string(),
+            path,
+            canonical_url,
+            description,
+            content_type,
+            content_json,
+            text_content,
+            published_at: published_at.to_string(),
+            lang,
+            tags_json,
+        });
+    }
+
+    Ok(out)
 }
 
 /// Fetches `site.standard.publication` records for the resolved actor.

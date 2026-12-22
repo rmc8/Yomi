@@ -22,7 +22,9 @@
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
+  import CompassIcon from "@lucide/svelte/icons/compass";
   import {
+    fetchDiscover,
     fetchReader,
     listDocuments,
     randomDocument,
@@ -49,6 +51,7 @@
   let syncStatus = $state<string | null>(null);
   let actorResults = $state<ActorSearchResult[]>([]);
   let searchingActors = $state(false);
+  let fetchingDiscover = $state(false);
   let extractingReader = $state(false);
   let readerPane: HTMLElement | undefined = $state();
   let scrollProgress = $state(0);
@@ -183,6 +186,19 @@
       syncStatus = `検索に失敗しました: ${String(err)}`;
     } finally {
       searchingActors = false;
+    }
+  }
+
+  async function handleFetchDiscover() {
+    fetchingDiscover = true;
+    errorMessage = null;
+    try {
+      await fetchDiscover(30);
+      await refreshList();
+    } catch (err) {
+      errorMessage = String(err);
+    } finally {
+      fetchingDiscover = false;
     }
   }
 
@@ -439,6 +455,15 @@
       </Tabs.Root>
 
       <div class="flex items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={fetchingDiscover}
+          onclick={() => void handleFetchDiscover()}
+        >
+          <CompassIcon data-icon="inline-start" />
+          {fetchingDiscover ? "取得中..." : "新着を取得"}
+        </Button>
         <Button variant="outline" size="sm" onclick={() => (syncDialogOpen = true)}>
           <SearchIcon data-icon="inline-start" />
           著者を追加

@@ -148,3 +148,21 @@ pub async fn actors_search(
 ) -> Result<Vec<crate::atproto::ActorSearchResult>, AppError> {
     crate::atproto::search_actors(&http, &query, 10).await
 }
+
+/// Fetches recent global `site.standard.document` records from Microcosm UFOs and caches them.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if the UFOs API request or database write fails.
+#[tauri::command]
+pub async fn documents_fetch_discover(
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    limit: Option<u8>,
+) -> Result<usize, AppError> {
+    let docs = crate::atproto::fetch_discover_documents(&http, limit.unwrap_or(30)).await?;
+    for doc in &docs {
+        db.upsert_document(doc)?;
+    }
+    Ok(docs.len())
+}
