@@ -44,3 +44,7 @@ export function searchActors(query: string): Promise<ActorSearchResult[]> {
 export function fetchDiscover(limit = 200): Promise<number> {
   return invoke<number>("documents_fetch_discover", { limit });
 }
+
+export function discoverSearch(query: string, limit = 30): Promise<number> {
+  return invoke<number>("discover_search", { query, limit });
+}

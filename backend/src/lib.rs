@@ -45,6 +45,7 @@ pub fn run() {
             commands::documents_fetch_reader,
             commands::actors_search,
             commands::documents_fetch_discover,
+            commands::discover_search,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

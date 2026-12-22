@@ -162,3 +162,21 @@ pub async fn documents_fetch_discover(
     db.upsert_documents_batch(&docs)?;
     Ok(docs.len())
 }
+
+/// Searches global Standard.site documents via Standard Reader API and caches results locally.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if the API request or database write fails.
+#[tauri::command]
+pub async fn discover_search(
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    query: String,
+    limit: Option<u8>,
+) -> Result<usize, AppError> {
+    let docs = crate::atproto::search_standard_reader_documents(&http, &query, limit.unwrap_or(30))
+        .await?;
+    db.upsert_documents_batch(&docs)?;
+    Ok(docs.len())
+}

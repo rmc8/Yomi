@@ -7,6 +7,7 @@ use crate::lang::{detect_lang, repair_mojibake};
 const PUBLIC_API_BASE: &str = "https://public.api.bsky.app";
 const PLC_DIRECTORY_BASE: &str = "https://plc.directory";
 const UFOS_API_BASE: &str = "https://ufos-api.microcosm.blue";
+const STANDARD_READER_API_BASE: &str = "https://standard-reader.app/xrpc";
 
 /// Resolved AT Protocol actor identity.
 #[derive(Debug, Clone)]
@@ -212,6 +213,96 @@ struct UfosRecordEntry {
     collection: String,
     rkey: String,
     record: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct StandardReaderSearchResponse {
+    items: Vec<StandardReaderItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StandardReaderItem {
+    uri: String,
+    did: String,
+    title: String,
+    description: Option<String>,
+    path: Option<String>,
+    #[serde(rename = "canonicalUrl")]
+    canonical_url: Option<String>,
+    #[serde(rename = "publishedAt")]
+    published_at: String,
+    #[serde(rename = "publicationUri")]
+    publication_uri: Option<String>,
+    tags: Option<Vec<String>>,
+}
+
+/// Searches global Standard.site documents via the public Standard Reader `AppView` API.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the request fails.
+pub async fn search_standard_reader_documents(
+    client: &reqwest::Client,
+    query: &str,
+    limit: u8,
+) -> Result<Vec<RemoteDocument>, AppError> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let resp: StandardReaderSearchResponse = client
+        .get(format!(
+            "{STANDARD_READER_API_BASE}/app.standard-reader.searchDocuments"
+        ))
+        .query(&[("q", trimmed), ("limit", &limit.to_string())])
+        .send()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .json()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?;
+
+    let mut out = Vec::new();
+    for item in resp.items {
+        let title = repair_mojibake(&item.title);
+        let description = item.description.as_deref().map(repair_mojibake);
+        let source_domain = item
+            .canonical_url
+            .as_deref()
+            .and_then(|u| Url::parse(u).ok())
+            .and_then(|u| u.host_str().map(str::to_string));
+        let lang_source = description.as_deref().unwrap_or(&title);
+        let lang = detect_lang(lang_source);
+        let tags_json = item
+            .tags
+            .and_then(|t| serde_json::to_string(&t).ok());
+        let site_ref = item
+            .publication_uri
+            .or_else(|| item.canonical_url.clone())
+            .unwrap_or_else(|| item.did.clone());
+
+        out.push(RemoteDocument {
+            uri: item.uri,
+            cid: None,
+            author_did: item.did,
+            site_ref,
+            source_domain,
+            title,
+            path: item.path,
+            canonical_url: item.canonical_url,
+            description,
+            content_type: None,
+            content_json: None,
+            text_content: None,
+            published_at: item.published_at,
+            lang,
+            tags_json,
+        });
+    }
+
+    Ok(out)
 }
 
 /// Fetches recent global `site.standard.document` records from Microcosm UFOs.

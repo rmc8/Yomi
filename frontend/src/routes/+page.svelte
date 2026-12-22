@@ -24,6 +24,7 @@
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import CompassIcon from "@lucide/svelte/icons/compass";
   import {
+    discoverSearch,
     fetchDiscover,
     fetchReader,
     getDocument,
@@ -87,6 +88,9 @@
     try {
       const filter = buildFilter();
       const q = searchQuery.trim();
+      if (q && activeTab === "discover") {
+        await discoverSearch(q, 30);
+      }
       documents = q ? await searchDocuments(q, filter) : await listDocuments(filter);
     } catch (err) {
       errorMessage = String(err);
