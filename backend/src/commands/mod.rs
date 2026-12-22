@@ -147,27 +147,35 @@ pub async fn actors_search(
     crate::atproto::search_actors(&http, &query, 10).await
 }
 
-/// Fetches recent global `site.standard.document` records from Microcosm UFOs and caches them.
+/// Fetches recent global `site.standard.document` records from Microcosm UFOs and `pub-search`
+/// (Japanese `mochott` sample), caching them locally.
 ///
 /// # Errors
 ///
-/// Returns [`AppError`] if the UFOs API request or database write fails.
+/// Returns [`AppError`] if database writes fail.
 #[tauri::command]
 pub async fn documents_fetch_discover(
     db: State<'_, Database>,
     http: State<'_, reqwest::Client>,
     limit: Option<u8>,
 ) -> Result<usize, AppError> {
-    let docs = crate::atproto::fetch_discover_documents(&http, limit.unwrap_or(30)).await?;
+    let lim = limit.unwrap_or(30);
+    let mut docs = crate::atproto::fetch_discover_documents(&http, lim)
+        .await
+        .unwrap_or_default();
+    if let Ok(ja_docs) = crate::atproto::search_pub_search_documents(&http, "mochott", 30).await {
+        docs.extend(ja_docs);
+    }
     db.upsert_documents_batch(&docs)?;
     Ok(docs.len())
 }
 
-/// Searches global Standard.site documents via Standard Reader API and caches results locally.
+/// Searches global Standard.site documents via Standard Reader and `pub-search` APIs and caches
+/// results locally.
 ///
 /// # Errors
 ///
-/// Returns [`AppError`] if the API request or database write fails.
+/// Returns [`AppError`] if database writes fail.
 #[tauri::command]
 pub async fn discover_search(
     db: State<'_, Database>,
@@ -175,8 +183,13 @@ pub async fn discover_search(
     query: String,
     limit: Option<u8>,
 ) -> Result<usize, AppError> {
-    let docs = crate::atproto::search_standard_reader_documents(&http, &query, limit.unwrap_or(30))
-        .await?;
+    let lim = limit.unwrap_or(30);
+    let mut docs = crate::atproto::search_standard_reader_documents(&http, &query, lim)
+        .await
+        .unwrap_or_default();
+    if let Ok(pub_docs) = crate::atproto::search_pub_search_documents(&http, &query, lim).await {
+        docs.extend(pub_docs);
+    }
     db.upsert_documents_batch(&docs)?;
     Ok(docs.len())
 }

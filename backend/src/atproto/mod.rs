@@ -8,6 +8,7 @@ const PUBLIC_API_BASE: &str = "https://public.api.bsky.app";
 const PLC_DIRECTORY_BASE: &str = "https://plc.directory";
 const UFOS_API_BASE: &str = "https://ufos-api.microcosm.blue";
 const STANDARD_READER_API_BASE: &str = "https://standard-reader.app/xrpc";
+const PUB_SEARCH_API_BASE: &str = "https://pub-search.waow.tech/api";
 
 /// Resolved AT Protocol actor identity.
 #[derive(Debug, Clone)]
@@ -242,6 +243,90 @@ struct StandardReaderItem {
     #[serde(rename = "publicationOwnerHandle")]
     publication_owner_handle: Option<String>,
     tags: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PubSearchResponse {
+    results: Vec<PubSearchItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PubSearchItem {
+    uri: String,
+    did: String,
+    title: String,
+    snippet: Option<String>,
+    path: Option<String>,
+    url: Option<String>,
+    #[serde(rename = "createdAt")]
+    created_at: String,
+}
+
+/// Searches global Standard.site documents via the public `pub-search` API.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the request fails.
+pub async fn search_pub_search_documents(
+    client: &reqwest::Client,
+    query: &str,
+    limit: u8,
+) -> Result<Vec<RemoteDocument>, AppError> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let resp: PubSearchResponse = client
+        .get(format!("{PUB_SEARCH_API_BASE}/search"))
+        .query(&[
+            ("q", trimmed),
+            ("mode", "hybrid"),
+            ("format", "v2"),
+            ("limit", &limit.to_string()),
+        ])
+        .send()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .json()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?;
+
+    let mut out = Vec::new();
+    for item in resp.results {
+        let title = repair_mojibake(&item.title);
+        let description = item.snippet.as_deref().map(repair_mojibake);
+        let source_domain = item
+            .url
+            .as_deref()
+            .and_then(|u| Url::parse(u).ok())
+            .and_then(|u| u.host_str().map(str::to_string));
+        let lang_source = description.as_deref().unwrap_or(&title);
+        let lang = detect_lang(lang_source);
+        let site_ref = item.url.clone().unwrap_or_else(|| item.did.clone());
+
+        out.push(RemoteDocument {
+            uri: item.uri,
+            cid: None,
+            author_did: item.did,
+            author_handle: None,
+            site_ref,
+            source_domain,
+            title,
+            path: item.path,
+            canonical_url: item.url,
+            description,
+            content_type: None,
+            content_json: None,
+            text_content: None,
+            published_at: item.created_at,
+            lang,
+            tags_json: None,
+        });
+    }
+
+    Ok(out)
 }
 
 /// Searches global Standard.site documents via the public Standard Reader `AppView` API.
