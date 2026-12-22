@@ -1,17 +1,29 @@
 use encoding_rs::WINDOWS_1252;
 use whatlang::{detect, Lang};
 
-/// Attempts to repair UTF-8 text that was mis-decoded as Windows-1252 (mojibake).
+fn char_to_cp1252_byte(ch: char) -> Option<u8> {
+    if (ch as u32) <= 0xFF {
+        return u8::try_from(ch as u32).ok();
+    }
+    let mut buf = [0u8; 4];
+    let s = ch.encode_utf8(&mut buf);
+    let (bytes, _, had_unmappable) = WINDOWS_1252.encode(s);
+    if had_unmappable || bytes.len() != 1 {
+        return None;
+    }
+    Some(bytes[0])
+}
+
+/// Attempts to repair UTF-8 text that was mis-decoded as Windows-1252/Latin-1 (mojibake).
 #[must_use]
 pub fn repair_mojibake(text: &str) -> String {
     let looks_mojibake = text.contains("ã€") || text.contains("ãƒ") || text.contains("ã‚");
     if !looks_mojibake {
         return text.to_string();
     }
-    let (bytes, _, had_unmappable) = WINDOWS_1252.encode(text);
-    if had_unmappable {
+    let Some(bytes) = text.chars().map(char_to_cp1252_byte).collect::<Option<Vec<u8>>>() else {
         return text.to_string();
-    }
+    };
     match std::str::from_utf8(&bytes) {
         Ok(repaired) => repaired.to_string(),
         Err(_) => text.to_string(),
