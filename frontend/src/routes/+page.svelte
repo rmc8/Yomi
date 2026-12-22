@@ -26,17 +26,19 @@
     fetchReader,
     listDocuments,
     randomDocument,
+    searchActors,
     searchDocuments,
     setBookmark,
     setRead,
     setScrollPosition,
     syncActor
   } from "$lib/api";
-  import type { DocumentFilter, DocumentRecord } from "$lib/types";
+  import type { ActorSearchResult, DocumentFilter, DocumentRecord } from "$lib/types";
 
   let documents = $state<DocumentRecord[]>([]);
   let selectedUri = $state<string | null>(null);
   let activeTab = $state<"all" | "unread" | "bookmarked">("all");
+  let langFilter = $state<string>("all");
   let searchQuery = $state("");
   let loading = $state(false);
   let errorMessage = $state<string | null>(null);
@@ -45,6 +47,8 @@
   let syncHandle = $state("");
   let syncing = $state(false);
   let syncStatus = $state<string | null>(null);
+  let actorResults = $state<ActorSearchResult[]>([]);
+  let searchingActors = $state(false);
   let extractingReader = $state(false);
   let readerPane: HTMLElement | undefined = $state();
   let scrollProgress = $state(0);
@@ -55,9 +59,11 @@
   );
 
   function buildFilter(): DocumentFilter {
-    if (activeTab === "unread") return { only_unread: true };
-    if (activeTab === "bookmarked") return { only_bookmarked: true };
-    return {};
+    const filter: DocumentFilter = {};
+    if (activeTab === "unread") filter.only_unread = true;
+    if (activeTab === "bookmarked") filter.only_bookmarked = true;
+    if (langFilter !== "all") filter.lang = langFilter;
+    return filter;
   }
 
   async function refreshList() {
@@ -147,19 +153,36 @@
     }
   }
 
-  async function handleSync() {
-    const target = syncHandle.trim();
+  async function handleSync(targetOverride?: string) {
+    const target = (targetOverride ?? syncHandle).trim();
     if (!target) return;
     syncing = true;
     syncStatus = null;
     try {
       const count = await syncActor(target);
-      syncStatus = `${count} 件の記事を同期しました`;
+      syncStatus = `${target} から ${count} 件の記事を同期しました`;
       await refreshList();
     } catch (err) {
       syncStatus = `同期に失敗しました: ${String(err)}`;
     } finally {
       syncing = false;
+    }
+  }
+
+  async function handleSearchActors() {
+    const q = syncHandle.trim();
+    if (!q) return;
+    searchingActors = true;
+    syncStatus = null;
+    try {
+      actorResults = await searchActors(q);
+      if (actorResults.length === 0) {
+        syncStatus = "該当するアカウントが見つかりませんでした";
+      }
+    } catch (err) {
+      syncStatus = `検索に失敗しました: ${String(err)}`;
+    } finally {
+      searchingActors = false;
     }
   }
 
@@ -417,8 +440,8 @@
 
       <div class="flex items-center gap-2">
         <Button variant="outline" size="sm" onclick={() => (syncDialogOpen = true)}>
-          <RefreshCwIcon data-icon="inline-start" />
-          PDS同期
+          <SearchIcon data-icon="inline-start" />
+          著者を追加
         </Button>
         <Button variant="outline" size="sm" onclick={handleRandom}>
           <ShuffleIcon data-icon="inline-start" />
@@ -443,27 +466,44 @@
             </span>
           </div>
 
-          <form
-            class="flex w-full max-w-xs items-center gap-2"
-            onsubmit={(e) => {
-              e.preventDefault();
-              void refreshList();
-            }}
-          >
-            <div class="relative flex-1">
-              <SearchIcon
-                class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-                strokeWidth={1.5}
-              />
-              <Input
-                type="search"
-                placeholder="検索"
-                class="pl-8"
-                bind:value={searchQuery}
-              />
-            </div>
-            <Button type="submit" variant="secondary" size="sm">検索</Button>
-          </form>
+          <div class="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+            <select
+              aria-label="言語フィルター"
+              class="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+              bind:value={langFilter}
+              onchange={() => void refreshList()}
+            >
+              <option value="all">すべての言語</option>
+              <option value="ja">JA</option>
+              <option value="en">EN</option>
+              <option value="ko">KO</option>
+              <option value="es">ES</option>
+              <option value="pt">PT</option>
+              <option value="fr">FR</option>
+              <option value="de">DE</option>
+            </select>
+            <form
+              class="flex w-full max-w-xs items-center gap-2 sm:w-64"
+              onsubmit={(e) => {
+                e.preventDefault();
+                void refreshList();
+              }}
+            >
+              <div class="relative flex-1">
+                <SearchIcon
+                  class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+                  strokeWidth={1.5}
+                />
+                <Input
+                  type="search"
+                  placeholder="検索"
+                  class="pl-8"
+                  bind:value={searchQuery}
+                />
+              </div>
+              <Button type="submit" variant="secondary" size="sm">検索</Button>
+            </form>
+          </div>
         </div>
 
         {#if errorMessage}
@@ -591,9 +631,9 @@
 <Dialog.Root bind:open={syncDialogOpen}>
   <Dialog.Content>
     <Dialog.Header>
-      <Dialog.Title>PDS から記事を同期</Dialog.Title>
+      <Dialog.Title>著者を探して追加</Dialog.Title>
       <Dialog.Description>
-        handle または DID を入力すると、Standard.site の公開レコードを取得してローカル DB に保存します。
+        名前や handle、DID で著者を探し、Standard.site の公開記事を取り込みます。
       </Dialog.Description>
     </Dialog.Header>
 
@@ -604,14 +644,50 @@
         void handleSync();
       }}
     >
-      <Input
-        placeholder="例: k.rmc-8.com または did:plc:..."
-        autocapitalize="none"
-        autocorrect="off"
-        autocomplete="off"
-        spellcheck={false}
-        bind:value={syncHandle}
-      />
+      <div class="flex items-center gap-2">
+        <Input
+          placeholder="例: k.rmc-8.com または名前で検索"
+          autocapitalize="none"
+          autocorrect="off"
+          autocomplete="off"
+          spellcheck={false}
+          bind:value={syncHandle}
+        />
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={searchingActors}
+          onclick={() => void handleSearchActors()}
+        >
+          <SearchIcon data-icon="inline-start" />
+          {searchingActors ? "検索中" : "探す"}
+        </Button>
+      </div>
+
+      {#if actorResults.length > 0}
+        <ul class="flex max-h-56 flex-col divide-y divide-border overflow-y-auto rounded-md border border-border">
+          {#each actorResults as actor (actor.did)}
+            <li class="flex items-center justify-between gap-3 px-3 py-2">
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-sm font-medium">
+                  {actor.display_name || actor.handle}
+                </p>
+                <p class="truncate text-xs text-muted-foreground">@{actor.handle}</p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={syncing}
+                onclick={() => void handleSync(actor.did)}
+              >
+                同期
+              </Button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+
       {#if syncStatus}
         <p class="text-sm text-muted-foreground">{syncStatus}</p>
       {/if}

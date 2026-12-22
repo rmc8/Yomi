@@ -135,3 +135,16 @@ pub async fn documents_fetch_reader(
     db.update_extracted_content(&uri, &extracted.sanitized_html, &extracted.text_content)?;
     db.get_document(&uri)
 }
+
+/// Searches AT Protocol actors via `app.bsky.actor.searchActors`.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the public API request fails.
+#[tauri::command]
+pub async fn actors_search(
+    http: State<'_, reqwest::Client>,
+    query: String,
+) -> Result<Vec<crate::atproto::ActorSearchResult>, AppError> {
+    crate::atproto::search_actors(&http, &query, 10).await
+}

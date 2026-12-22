@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { DocumentFilter, DocumentRecord } from "./types";
+import type { ActorSearchResult, DocumentFilter, DocumentRecord } from "./types";
 
 export function listDocuments(filter?: DocumentFilter): Promise<DocumentRecord[]> {
   return invoke<DocumentRecord[]>("documents_list", { filter: filter ?? null });
@@ -35,4 +35,8 @@ export function syncActor(handleOrDid: string): Promise<number> {
 
 export function fetchReader(uri: string): Promise<DocumentRecord> {
   return invoke<DocumentRecord>("documents_fetch_reader", { uri });
+}
+
+export function searchActors(query: string): Promise<ActorSearchResult[]> {
+  return invoke<ActorSearchResult[]>("actors_search", { query });
 }

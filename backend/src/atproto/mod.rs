@@ -74,6 +74,67 @@ struct RecordEnvelope {
     value: serde_json::Value,
 }
 
+/// Lightweight actor search result from `app.bsky.actor.searchActors`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ActorSearchResult {
+    pub did: String,
+    pub handle: String,
+    pub display_name: Option<String>,
+    pub avatar: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchActorsResponse {
+    actors: Vec<SearchActorEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchActorEntry {
+    did: String,
+    handle: String,
+    #[serde(rename = "displayName")]
+    display_name: Option<String>,
+    avatar: Option<String>,
+}
+
+/// Searches Bluesky actors using the public `app.bsky.actor.searchActors` endpoint.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the request fails.
+pub async fn search_actors(
+    client: &reqwest::Client,
+    query: &str,
+    limit: u8,
+) -> Result<Vec<ActorSearchResult>, AppError> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let resp: SearchActorsResponse = client
+        .get(format!("{PUBLIC_API_BASE}/xrpc/app.bsky.actor.searchActors"))
+        .query(&[("q", trimmed), ("limit", &limit.to_string())])
+        .send()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .json()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?;
+
+    Ok(resp
+        .actors
+        .into_iter()
+        .map(|a| ActorSearchResult {
+            did: a.did,
+            handle: a.handle,
+            display_name: a.display_name,
+            avatar: a.avatar,
+        })
+        .collect())
+}
+
 /// Resolves a handle or DID to its DID and PDS endpoint.
 ///
 /// # Errors

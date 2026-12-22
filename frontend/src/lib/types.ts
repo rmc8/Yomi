@@ -25,3 +25,10 @@ export interface DocumentFilter {
   limit?: number;
   offset?: number;
 }
+
+export interface ActorSearchResult {
+  did: string;
+  handle: string;
+  display_name: string | null;
+  avatar: string | null;
+}
