@@ -310,7 +310,7 @@ impl Database {
             }
         }
 
-        sql.push_str(" ORDER BY published_at DESC LIMIT ? OFFSET ?");
+        sql.push_str(" ORDER BY datetime(published_at) DESC LIMIT ? OFFSET ?");
         params_vec.push(Box::new(limit));
         params_vec.push(Box::new(offset));
 
@@ -354,7 +354,7 @@ impl Database {
                  FROM documents d
                  INNER JOIN documents_fts f ON d.uri = f.uri
                  WHERE documents_fts MATCH ?1 AND d.published_at <= ?2
-                 ORDER BY d.published_at DESC
+                 ORDER BY datetime(d.published_at) DESC
                  LIMIT ?3"
             } else {
                 "SELECT d.uri, d.author_did, d.site_ref, d.source_domain, d.title, d.canonical_url,
@@ -363,7 +363,7 @@ impl Database {
                  FROM documents d
                  INNER JOIN documents_fts f ON d.uri = f.uri
                  WHERE documents_fts MATCH ?1
-                 ORDER BY d.published_at DESC
+                 ORDER BY datetime(d.published_at) DESC
                  LIMIT ?2"
             };
             let mut stmt = conn.prepare(sql)?;
@@ -386,7 +386,7 @@ impl Database {
                     OR text_content LIKE ?1
                     OR tags_json LIKE ?1)
                    AND published_at <= ?2
-                 ORDER BY published_at DESC
+                 ORDER BY datetime(published_at) DESC
                  LIMIT ?3"
             } else {
                 "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
@@ -397,7 +397,7 @@ impl Database {
                     OR description LIKE ?1
                     OR text_content LIKE ?1
                     OR tags_json LIKE ?1
-                 ORDER BY published_at DESC
+                 ORDER BY datetime(published_at) DESC
                  LIMIT ?2"
             };
             let mut stmt = conn.prepare(sql)?;
