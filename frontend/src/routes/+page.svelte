@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { marked } from "marked";
   import DOMPurify from "dompurify";
   import { cn } from "$lib/utils";
@@ -418,9 +419,11 @@
           <Button
             variant="outline"
             size="sm"
-            href={selectedDoc.canonical_url}
-            target="_blank"
-            rel="noreferrer"
+            onclick={() => {
+              if (selectedDoc?.canonical_url) {
+                void openUrl(selectedDoc.canonical_url);
+              }
+            }}
           >
             <ExternalLinkIcon data-icon="inline-start" />
             元サイトで見る
@@ -503,9 +506,11 @@
                     <Button
                       variant="outline"
                       size="sm"
-                      href={selectedDoc.canonical_url}
-                      target="_blank"
-                      rel="noreferrer"
+                      onclick={() => {
+                        if (selectedDoc?.canonical_url) {
+                          void openUrl(selectedDoc.canonical_url);
+                        }
+                      }}
                     >
                       <ExternalLinkIcon data-icon="inline-start" />
                       元サイトで見る
