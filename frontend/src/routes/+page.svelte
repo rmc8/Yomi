@@ -472,9 +472,50 @@
 
         <Separator />
 
-        <div class="prose-yomi">
-          {@html renderBody(selectedDoc)}
-        </div>
+        {#if selectedDoc.extracted_html || selectedDoc.text_content}
+          <div class="prose-yomi">
+            {@html renderBody(selectedDoc)}
+          </div>
+        {:else}
+          <div class="py-10">
+            <Empty.Root>
+              <Empty.Header>
+                <Empty.Media variant="icon">
+                  <BookOpenIcon />
+                </Empty.Media>
+                <Empty.Title>本文が PDS に含まれていません</Empty.Title>
+                <Empty.Description>
+                  元サイトから本文を抽出するか、ブラウザで元サイトを開いて読めます。
+                </Empty.Description>
+              </Empty.Header>
+              {#if selectedDoc.canonical_url}
+                <Empty.Content>
+                  <div class="flex flex-wrap items-center justify-center gap-2">
+                    <Button
+                      variant="default"
+                      size="sm"
+                      disabled={extractingReader}
+                      onclick={handleFetchReader}
+                    >
+                      <RefreshCwIcon data-icon="inline-start" />
+                      {extractingReader ? "取得中..." : "本文を取得"}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      href={selectedDoc.canonical_url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <ExternalLinkIcon data-icon="inline-start" />
+                      元サイトで見る
+                    </Button>
+                  </div>
+                </Empty.Content>
+              {/if}
+            </Empty.Root>
+          </div>
+        {/if}
 
         {#if parseTags(selectedDoc.tags_json).length > 0}
           <Separator />
