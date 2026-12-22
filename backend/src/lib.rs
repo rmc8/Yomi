@@ -25,7 +25,6 @@ pub fn run() {
                 .map_err(|err| format!("failed to resolve app data dir: {err}"))?
                 .join("yomi.db");
             let db = Database::open(&db_path)?;
-            db.seed_mock_data_if_empty()?;
             let http = reqwest::Client::builder()
                 .user_agent(concat!("Yomi/", env!("CARGO_PKG_VERSION")))
                 .build()
