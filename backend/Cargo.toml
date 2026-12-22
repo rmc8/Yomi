@@ -27,6 +27,7 @@ url = "2.5.9"
 whatlang = "0.18.0"
 dom_smoothie = "0.20.0"
 ammonia = "4.2.6"
+encoding_rs = "0.8.44"
 
 [lints.rust]
 unsafe_code = "forbid"

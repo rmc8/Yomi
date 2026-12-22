@@ -1,4 +1,22 @@
+use encoding_rs::WINDOWS_1252;
 use whatlang::{detect, Lang};
+
+/// Attempts to repair UTF-8 text that was mis-decoded as Windows-1252 (mojibake).
+#[must_use]
+pub fn repair_mojibake(text: &str) -> String {
+    let looks_mojibake = text.contains("ã€") || text.contains("ãƒ") || text.contains("ã‚");
+    if !looks_mojibake {
+        return text.to_string();
+    }
+    let (bytes, _, had_unmappable) = WINDOWS_1252.encode(text);
+    if had_unmappable {
+        return text.to_string();
+    }
+    match std::str::from_utf8(&bytes) {
+        Ok(repaired) => repaired.to_string(),
+        Err(_) => text.to_string(),
+    }
+}
 
 fn contains_japanese_kana(text: &str) -> bool {
     text.chars().any(|ch| {
@@ -62,5 +80,12 @@ mod tests {
     fn detect_lang_should_identify_english_text() {
         let sample = "This is a sample English paragraph used to verify language detection.";
         assert_eq!(detect_lang(sample).as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn repair_mojibake_should_restore_utf8_from_windows_1252() {
+        let original = "『Destiny』の最新情報";
+        let (broken, _, _) = WINDOWS_1252.decode(original.as_bytes());
+        assert_eq!(repair_mojibake(&broken), original);
     }
 }

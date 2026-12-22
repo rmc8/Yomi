@@ -2,7 +2,7 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::error::AppError;
-use crate::lang::detect_lang;
+use crate::lang::{detect_lang, repair_mojibake};
 
 const PUBLIC_API_BASE: &str = "https://public.api.bsky.app";
 const PLC_DIRECTORY_BASE: &str = "https://plc.directory";
@@ -259,7 +259,7 @@ pub async fn fetch_discover_documents(
             .record
             .get("description")
             .and_then(|v| v.as_str())
-            .map(str::to_string);
+            .map(repair_mojibake);
         let content_val = entry.record.get("content");
         let content_type = content_val
             .and_then(|c| c.get("$type"))
@@ -270,7 +270,7 @@ pub async fn fetch_discover_documents(
                 .record
                 .get("textContent")
                 .and_then(|v| v.as_str())
-                .map(str::to_string)
+                .map(repair_mojibake)
         });
         let content_json = content_val.map(std::string::ToString::to_string);
         let tags_json = entry
@@ -303,7 +303,7 @@ pub async fn fetch_discover_documents(
             author_did: entry.did,
             site_ref: site_ref.to_string(),
             source_domain,
-            title: title.to_string(),
+            title: repair_mojibake(title),
             path,
             canonical_url,
             description,
@@ -485,7 +485,7 @@ pub async fn list_documents(
             author_did: actor.did.clone(),
             site_ref: site_ref.to_string(),
             source_domain,
-            title: title.to_string(),
+            title: repair_mojibake(title),
             path,
             canonical_url,
             description,
