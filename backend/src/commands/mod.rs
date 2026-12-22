@@ -109,9 +109,7 @@ pub async fn documents_sync_actor(
         db.upsert_publication(pub_rec)?;
     }
     let docs = crate::atproto::list_documents(&http, &actor, &publications).await?;
-    for doc in &docs {
-        db.upsert_document(doc)?;
-    }
+    db.upsert_documents_batch(&docs)?;
     Ok(docs.len())
 }
 
@@ -161,8 +159,6 @@ pub async fn documents_fetch_discover(
     limit: Option<u8>,
 ) -> Result<usize, AppError> {
     let docs = crate::atproto::fetch_discover_documents(&http, limit.unwrap_or(30)).await?;
-    for doc in &docs {
-        db.upsert_document(doc)?;
-    }
+    db.upsert_documents_batch(&docs)?;
     Ok(docs.len())
 }

@@ -271,7 +271,7 @@ impl Database {
 
         let mut sql = String::from(
             "SELECT uri, author_did, site_ref, source_domain, title, canonical_url,
-                    description, text_content, extracted_html, published_at, lang, tags_json,
+                    description, NULL AS text_content, NULL AS extracted_html, published_at, lang, tags_json,
                     is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
              FROM documents WHERE 1=1",
         );
@@ -528,6 +528,79 @@ impl Database {
                 now
             ],
         )?;
+        Ok(())
+    }
+
+    /// Inserts or updates multiple synced documents in a single SQLite transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn upsert_documents_batch(
+        &self,
+        docs: &[crate::atproto::RemoteDocument],
+    ) -> Result<(), AppError> {
+        if docs.is_empty() {
+            return Ok(());
+        }
+        let now = Utc::now().to_rfc3339();
+        let mut conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let tx = conn.transaction()?;
+        for doc in docs {
+            tx.execute(
+                "INSERT INTO documents (
+                    uri, cid, author_did, site_ref, source_domain, title, path, canonical_url,
+                    description, content_type, content_json, text_content, published_at, lang,
+                    tags_json, synced_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                 ON CONFLICT(uri) DO UPDATE SET
+                    cid = excluded.cid,
+                    site_ref = excluded.site_ref,
+                    source_domain = excluded.source_domain,
+                    title = excluded.title,
+                    path = excluded.path,
+                    canonical_url = excluded.canonical_url,
+                    description = excluded.description,
+                    content_type = excluded.content_type,
+                    content_json = excluded.content_json,
+                    text_content = COALESCE(excluded.text_content, documents.text_content),
+                    published_at = excluded.published_at,
+                    lang = COALESCE(excluded.lang, documents.lang),
+                    tags_json = excluded.tags_json,
+                    synced_at = excluded.synced_at",
+                params![
+                    doc.uri,
+                    doc.cid,
+                    doc.author_did,
+                    doc.site_ref,
+                    doc.source_domain,
+                    doc.title,
+                    doc.path,
+                    doc.canonical_url,
+                    doc.description,
+                    doc.content_type,
+                    doc.content_json,
+                    doc.text_content,
+                    doc.published_at,
+                    doc.lang,
+                    doc.tags_json,
+                    now
+                ],
+            )?;
+            tx.execute("DELETE FROM documents_fts WHERE uri = ?1", params![doc.uri])?;
+            tx.execute(
+                "INSERT INTO documents_fts (uri, title, description, text_content, tags_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    doc.uri,
+                    doc.title,
+                    doc.description,
+                    doc.text_content,
+                    doc.tags_json
+                ],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 

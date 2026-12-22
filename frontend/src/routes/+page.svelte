@@ -26,6 +26,7 @@
   import {
     fetchDiscover,
     fetchReader,
+    getDocument,
     listDocuments,
     randomDocument,
     searchActors,
@@ -86,10 +87,20 @@
   async function openDoc(doc: DocumentRecord) {
     selectedUri = doc.uri;
     scrollProgress = doc.scroll_position;
+    try {
+      const full = await getDocument(doc.uri);
+      const idx = documents.findIndex((d) => d.uri === full.uri);
+      if (idx >= 0) {
+        documents[idx] = full;
+      }
+      scrollProgress = full.scroll_position;
+    } catch (err) {
+      errorMessage = String(err);
+    }
     await tick();
     if (readerPane) {
       const maxScroll = readerPane.scrollHeight - readerPane.clientHeight;
-      readerPane.scrollTop = maxScroll > 0 ? doc.scroll_position * maxScroll : 0;
+      readerPane.scrollTop = maxScroll > 0 ? scrollProgress * maxScroll : 0;
     }
   }
 
