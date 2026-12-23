@@ -40,19 +40,25 @@ fn scopes() -> Vec<Scope> {
     ]
 }
 
-/// Stable loopback `client_id` shared across app launches (omits ephemeral port).
+/// Loopback `client_id` matching the given redirect URI.
 #[must_use]
-pub fn loopback_client_id() -> String {
+pub fn loopback_client_id_for(redirect_uri: &str) -> String {
     let scope = scopes()
         .iter()
         .map(AsRef::as_ref)
         .collect::<Vec<_>>()
         .join(" ");
     let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("redirect_uri", CLIENT_REDIRECT_URI)
+        .append_pair("redirect_uri", redirect_uri)
         .append_pair("scope", &scope)
         .finish();
     format!("http://localhost?{query}")
+}
+
+/// Stable loopback `client_id` shared across app launches (omits ephemeral port).
+#[must_use]
+pub fn loopback_client_id() -> String {
+    loopback_client_id_for(CLIENT_REDIRECT_URI)
 }
 
 /// Builds an `atrium_oauth::OAuthClient` configured for Yomi's loopback native flow.
@@ -60,7 +66,7 @@ pub fn loopback_client_id() -> String {
 /// # Errors
 ///
 /// Returns [`AppError::Network`] if the OAuth client configuration fails.
-pub fn build_oauth_client() -> Result<YomiOAuthClient, AppError> {
+pub fn build_oauth_client(redirect_uri: &str) -> Result<YomiOAuthClient, AppError> {
     let http_client = Arc::new(ReqwestClient::new(DEFAULT_PLC_DIRECTORY_URL));
     let resolver = OAuthResolverConfig {
         did_resolver: CommonDidResolver::new(CommonDidResolverConfig {
@@ -82,9 +88,9 @@ pub fn build_oauth_client() -> Result<YomiOAuthClient, AppError> {
     };
 
     let client_metadata = AtprotoClientMetadata {
-        client_id: loopback_client_id(),
+        client_id: loopback_client_id_for(redirect_uri),
         client_uri: None,
-        redirect_uris: vec![CLIENT_REDIRECT_URI.to_string()],
+        redirect_uris: vec![redirect_uri.to_string()],
         token_endpoint_auth_method: AuthMethod::None,
         grant_types: vec![GrantType::AuthorizationCode, GrantType::RefreshToken],
         scopes: scopes(),
@@ -108,7 +114,7 @@ pub fn build_oauth_client() -> Result<YomiOAuthClient, AppError> {
 ///
 /// Returns [`AppError::Network`] if client initialization or PAR request fails.
 pub async fn start_authorize(handle_or_entryway: &str) -> Result<String, AppError> {
-    let client = build_oauth_client()?;
+    let client = build_oauth_client(CLIENT_REDIRECT_URI)?;
     let target = {
         let trimmed = handle_or_entryway.trim().trim_start_matches('@');
         if trimmed.is_empty() {
@@ -178,7 +184,7 @@ pub async fn login_with_oauth(
         .port();
     let redirect_uri = format!("http://127.0.0.1:{port}/callback");
 
-    let client = build_oauth_client()?;
+    let client = build_oauth_client(&redirect_uri)?;
     let target = {
         let trimmed = handle_or_entryway.trim().trim_start_matches('@');
         if trimmed.is_empty() {
