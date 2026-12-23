@@ -5,9 +5,9 @@
   import { Button } from "#lib/components/ui/button";
   import { Badge } from "#lib/components/ui/badge";
   import { Separator } from "#lib/components/ui/separator";
-  import { Skeleton } from "#lib/components/ui/skeleton";
-  import * as Select from "#lib/components/ui/select";
   import { i18n } from "#lib/i18n.svelte";
+  import AuthorArticles from "#lib/components/author/AuthorArticles.svelte";
+  import { formatAuthorDate as formatDate } from "#lib/author-utils";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
@@ -35,7 +35,6 @@
   } from "#lib/api";
   import type { DocumentRecord } from "#lib/types";
 
-  const PAGE_SIZE = 20;
   const did = $derived(decodeURIComponent(page.params.did ?? ""));
 
   let publications = $state<PublicationRecord[]>([]);
@@ -48,9 +47,6 @@
   let subscribedUris = $state<string[]>([]);
   let mySubscriptions = $state<SubscriptionRecord[]>([]);
   let subscribingUri = $state<string | null>(null);
-  let sourceFilter = $state("all");
-  let monthFilter = $state("all");
-  let currentPage = $state(1);
   let loading = $state(true);
   let syncing = $state(false);
   let statusMessage = $state<string | null>(null);
@@ -59,23 +55,6 @@
   const isMuted = $derived(mutedDids.includes(did));
 
   const handle = $derived(documents.find((d) => d.author_handle)?.author_handle ?? null);
-  const sourceOptions = $derived(
-    [...new Set(documents.map((d) => d.source_domain).filter((d): d is string => !!d))].sort()
-  );
-  const monthOptions = $derived(
-    [...new Set(documents.map((d) => d.published_at.slice(0, 7)).filter(Boolean))].sort().reverse()
-  );
-  const filteredDocuments = $derived(
-    documents.filter(
-      (d) =>
-        (sourceFilter === "all" || d.source_domain === sourceFilter) &&
-        (monthFilter === "all" || d.published_at.startsWith(monthFilter))
-    )
-  );
-  const totalPages = $derived(Math.max(1, Math.ceil(filteredDocuments.length / PAGE_SIZE)));
-  const pagedDocuments = $derived(
-    filteredDocuments.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
-  );
 
   async function handleSubscribe(pubUri: string) {
     subscribingUri = pubUri;
@@ -184,23 +163,12 @@
       profile = prof;
       posts = recentPosts;
       mutedDids = muted.map((m) => m.did);
-      currentPage = 1;
     } catch (err) {
       statusMessage = formatError(err);
     } finally {
       loading = false;
       syncing = false;
     }
-  }
-
-  function formatDate(iso: string): string {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleDateString(i18n.locale, {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    });
   }
 
   onMount(async () => {
@@ -404,130 +372,7 @@
 
       <Separator />
 
-      <section class="flex flex-col gap-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="text-sm font-medium text-muted-foreground">
-            {i18n.t("author.articles")} ({filteredDocuments.length}
-            {#if filteredDocuments.length !== documents.length}/{documents.length}{/if})
-          </h2>
-          {#if documents.length > 0}
-            <div class="flex flex-wrap items-center gap-2">
-              <Select.Root
-                type="single"
-                value={sourceFilter}
-                onValueChange={(value) => {
-                  if (value) sourceFilter = value;
-                  currentPage = 1;
-                }}
-              >
-                <Select.Trigger size="sm" class="w-44 text-xs" aria-label={i18n.t("author.sourceAria")}>
-                  {sourceFilter === "all" ? i18n.t("author.allSources") : sourceFilter}
-                </Select.Trigger>
-                <Select.Content>
-                  <Select.Group>
-                    <Select.Item value="all" label={i18n.t("author.allSources")}>{i18n.t("author.allSources")}</Select.Item>
-                    {#each sourceOptions as domain (domain)}
-                      <Select.Item value={domain} label={domain}>{domain}</Select.Item>
-                    {/each}
-                  </Select.Group>
-                </Select.Content>
-              </Select.Root>
-              <Select.Root
-                type="single"
-                value={monthFilter}
-                onValueChange={(value) => {
-                  if (value) monthFilter = value;
-                  currentPage = 1;
-                }}
-              >
-                <Select.Trigger size="sm" class="w-36 text-xs" aria-label={i18n.t("author.monthAria")}>
-                  {monthFilter === "all" ? i18n.t("author.allMonths") : monthFilter}
-                </Select.Trigger>
-                <Select.Content>
-                  <Select.Group>
-                    <Select.Item value="all" label={i18n.t("author.allMonths")}>{i18n.t("author.allMonths")}</Select.Item>
-                    {#each monthOptions as month (month)}
-                      <Select.Item value={month} label={month}>{month}</Select.Item>
-                    {/each}
-                  </Select.Group>
-                </Select.Content>
-              </Select.Root>
-            </div>
-          {/if}
-        </div>
-        {#if loading}
-          <div class="flex flex-col gap-3">
-            <Skeleton class="h-16 w-full" />
-            <Skeleton class="h-16 w-full" />
-          </div>
-        {:else if documents.length === 0}
-          <p class="text-sm text-muted-foreground">
-            {i18n.t("author.noArticlesSynced")}
-          </p>
-        {:else if filteredDocuments.length === 0}
-          <p class="text-sm text-muted-foreground">{i18n.t("author.noArticlesFiltered")}</p>
-        {:else}
-          <ul class="flex flex-col divide-y divide-border border-t border-b border-border">
-            {#each pagedDocuments as doc (doc.uri)}
-              <li class="flex flex-col gap-1 py-4">
-                <div class="flex items-baseline justify-between gap-4">
-                  <a
-                    href="/?open={encodeURIComponent(doc.uri)}"
-                    class="text-base font-medium underline-offset-4 hover:underline"
-                  >
-                    {doc.title || i18n.t("write.untitledArticle")}
-                  </a>
-                  <span class="shrink-0 text-xs text-muted-foreground tabular-nums">
-                    {formatDate(doc.published_at)}
-                  </span>
-                </div>
-                {#if doc.description}
-                  <p class="line-clamp-2 text-sm text-muted-foreground">{doc.description}</p>
-                {/if}
-                <div class="flex items-center gap-2 text-xs text-muted-foreground">
-                  {#if doc.source_domain}
-                    <span>{doc.source_domain}</span>
-                  {/if}
-                  {#if doc.canonical_url}
-                    <button
-                      type="button"
-                      class="underline-offset-4 hover:text-foreground hover:underline"
-                      onclick={() => {
-                        if (doc.canonical_url) void openUrl(doc.canonical_url);
-                      }}
-                    >
-                      {i18n.t("author.openOriginal")}
-                    </button>
-                  {/if}
-                </div>
-              </li>
-            {/each}
-          </ul>
-          {#if totalPages > 1}
-            <div class="flex items-center justify-between pt-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={currentPage <= 1}
-                onclick={() => (currentPage = Math.max(1, currentPage - 1))}
-              >
-                {i18n.t("author.prev")}
-              </Button>
-              <span class="text-xs text-muted-foreground tabular-nums">
-                {currentPage} / {totalPages}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={currentPage >= totalPages}
-                onclick={() => (currentPage = Math.min(totalPages, currentPage + 1))}
-              >
-                {i18n.t("author.next")}
-              </Button>
-            </div>
-          {/if}
-        {/if}
-      </section>
+      <AuthorArticles {documents} {loading} />
     </div>
   </main>
 </div>

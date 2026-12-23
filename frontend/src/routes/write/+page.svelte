@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { convertFileSrc } from "@tauri-apps/api/core";
   import { renderMarkdown } from "#lib/markdown";
   import { i18n } from "#lib/i18n.svelte";
   import { cn } from "#lib/utils";
@@ -26,6 +25,18 @@
   import * as Tabs from "#lib/components/ui/tabs";
   import MarkdownEditor from "#lib/components/MarkdownEditor.svelte";
   import RichEditor from "#lib/components/RichEditor.svelte";
+  import DraftSidebar from "#lib/components/write/DraftSidebar.svelte";
+  import HistoryDialog from "#lib/components/write/HistoryDialog.svelte";
+  import PublicationDialog from "#lib/components/write/PublicationDialog.svelte";
+  import { createCachedImageLoader } from "#lib/image-loader";
+  import {
+    formatWriteDate as formatDate,
+    formatElapsed,
+    parseTagsJson,
+    readMirrorPref,
+    toLocalDatetimeInput,
+    writeMirrorPref
+  } from "#lib/write-utils";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SaveIcon from "@lucide/svelte/icons/save";
@@ -34,8 +45,6 @@
   import ImageIcon from "@lucide/svelte/icons/image";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import {
-    cacheImage,
-    createPublication,
     deleteDraft,
     deleteRemoteDocument,
     formatError,
@@ -77,22 +86,11 @@
   let mirrorMochott = $state<boolean>(readMirrorPref());
   let mirrorMochottUri = $state<string | null>(null);
   let publicationDialogOpen = $state(false);
-  let newPublicationUrl = $state("");
-  let newPublicationName = $state("");
-  let newPublicationDescription = $state("");
-  let creatingPublication = $state(false);
-  let publicationError = $state<string | null>(null);
-
-  function readMirrorPref(): boolean {
-    if (typeof localStorage === "undefined") return false;
-    return localStorage.getItem("yomi-mirror-mochott") === "1";
-  }
+  const cachedCoverImageUrl = createCachedImageLoader();
 
   function setMirrorPref(next: boolean) {
     mirrorMochott = next;
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem("yomi-mirror-mochott", next ? "1" : "0");
-    }
+    writeMirrorPref(next);
   }
   let description = $state("");
   let scheduledAt = $state("");
@@ -165,10 +163,10 @@
     if (!url) return;
     let cancelled = false;
     coverAssetLoading = true;
-    void cacheImage(url)
-      .then((path) => {
+    void cachedCoverImageUrl(url)
+      .then((src) => {
         if (cancelled) return;
-        coverAssetUrl = convertFileSrc(path);
+        coverAssetUrl = src;
       })
       .catch(() => {
         if (!cancelled) coverAssetError = true;
@@ -303,14 +301,6 @@
     tagInput = "";
   }
 
-  function toLocalDatetimeInput(iso: string | null): string {
-    if (!iso) return "";
-    const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) return "";
-    const offset = date.getTimezoneOffset() * 60_000;
-    return new Date(date.getTime() - offset).toISOString().slice(0, 16);
-  }
-
   function openDraft(draft: DraftRecord) {
     selectedId = draft.id;
     editingRemoteUri = null;
@@ -332,12 +322,7 @@
     title = draft.title;
     slug = draft.slug ?? "";
     body = draft.body_markdown;
-    try {
-      const parsed = draft.tags_json ? JSON.parse(draft.tags_json) : [];
-      tags = Array.isArray(parsed) ? parsed.map(String).map((t) => t.trim()).filter(Boolean) : [];
-    } catch {
-      tags = [];
-    }
+    tags = parseTagsJson(draft.tags_json);
     tagInput = "";
     setStatus(null);
   }
@@ -376,12 +361,7 @@
         slug = "";
       }
       body = full.text_content ?? "";
-      try {
-        const parsed = full.tags_json ? JSON.parse(full.tags_json) : [];
-        tags = Array.isArray(parsed) ? parsed.map(String).map((t) => t.trim()).filter(Boolean) : [];
-      } catch {
-        tags = [];
-      }
+      tags = parseTagsJson(full.tags_json);
       tagInput = "";
       setStatus(null);
     } catch (err) {
@@ -498,33 +478,10 @@
     }
   }
 
-  async function handleCreatePublication() {
-    const url = newPublicationUrl.trim();
-    const name = newPublicationName.trim();
-    if (!name || !/^https?:\/\/\S+$/i.test(url)) {
-      publicationError = i18n.t("write.publicationFormInvalid");
-      return;
-    }
-    creatingPublication = true;
-    publicationError = null;
-    try {
-      const created = await createPublication({
-        url,
-        name,
-        description: newPublicationDescription.trim() || null
-      });
-      publications = await listPublications(activeAccountDid);
-      publishPublicationUri = created.uri;
-      publicationDialogOpen = false;
-      newPublicationUrl = "";
-      newPublicationName = "";
-      newPublicationDescription = "";
-      setStatus(i18n.t("write.publicationCreated"));
-    } catch (err) {
-      publicationError = formatError(err);
-    } finally {
-      creatingPublication = false;
-    }
+  async function handlePublicationCreated(created: PublicationRecord) {
+    publications = await listPublications(activeAccountDid);
+    publishPublicationUri = created.uri;
+    setStatus(i18n.t("write.publicationCreated"));
   }
 
   function requestPublish() {
@@ -578,12 +535,6 @@
     }
   }
 
-  function formatElapsed(total: number): string {
-    const minutes = Math.floor(total / 60);
-    const seconds = total % 60;
-    return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-  }
-
   function handleGoalInput(event: Event) {
     const value = Number((event.currentTarget as HTMLInputElement).value);
     if (Number.isFinite(value) && value >= 100) {
@@ -628,17 +579,6 @@
     } finally {
       publishing = false;
     }
-  }
-
-  function formatDate(iso: string): string {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleDateString(i18n.locale, {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit"
-    });
   }
 
   onMount(async () => {
@@ -728,138 +668,18 @@
   </header>
 
   <div class="flex min-h-0 flex-1 overflow-hidden">
-    <!-- Draft / Published List -->
-    <aside class="flex w-64 shrink-0 flex-col border-r border-border bg-card/85">
-      <div class="px-4 pb-2.5 pt-4">
-        <Tabs.Root
-          bind:value={sidebarTab}
-          onValueChange={(v) => {
-            if (v === "published") void refreshPublished(true);
-          }}
-        >
-          <Tabs.List class="grid w-full grid-cols-2">
-            <Tabs.Trigger value="drafts" class="text-xs">
-              {i18n.t("write.draftsTab", { count: drafts.length })}
-            </Tabs.Trigger>
-            <Tabs.Trigger value="published" class="text-xs">
-              {i18n.t("write.publishedTab", { count: filteredPublishedDocs.length })}
-            </Tabs.Trigger>
-          </Tabs.List>
-        </Tabs.Root>
-        {#if sidebarTab === "published" && targetPublications.length > 0}
-          <div class="mt-2">
-            <Select.Root type="single" bind:value={selectedPublicationUri}>
-              <Select.Trigger
-                size="sm"
-                class="w-full text-xs"
-                aria-label={i18n.t("write.publicationSwitchAria")}
-              >
-                {selectedPublicationLabel}
-              </Select.Trigger>
-              <Select.Content>
-                <Select.Group>
-                  <Select.Item value="all" label={i18n.t("write.allPublications")}>
-                    {i18n.t("write.allPublications")}
-                  </Select.Item>
-                  {#each targetPublications as pub (pub.uri)}
-                    <Select.Item value={pub.uri} label={publicationLabel(pub)}>
-                      {publicationLabel(pub)}
-                    </Select.Item>
-                  {/each}
-                </Select.Group>
-              </Select.Content>
-            </Select.Root>
-          </div>
-        {/if}
-      </div>
-      <Separator />
-      <div class="flex-1 overflow-y-auto">
-        {#if sidebarTab === "drafts"}
-          {#if drafts.length === 0}
-            <Empty.Root class="border-0 p-4">
-              <Empty.Header class="gap-1">
-                <Empty.Description class="text-xs">
-                  {i18n.t("write.noDrafts")}
-                </Empty.Description>
-              </Empty.Header>
-            </Empty.Root>
-          {:else}
-            <ul class="flex flex-col divide-y divide-border">
-              {#each drafts as draft (draft.id)}
-                <li>
-                  <button
-                    type="button"
-                    class={cn(
-                      "group relative flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-accent/50",
-                      selectedId === draft.id && !editingRemoteUri && "bg-accent/80"
-                    )}
-                    onclick={() => openDraft(draft)}
-                  >
-                    <span
-                      aria-hidden="true"
-                      class={cn(
-                        "absolute inset-y-2 left-0 w-[2px] rounded-r-full bg-primary transition-opacity",
-                        selectedId === draft.id && !editingRemoteUri
-                          ? "opacity-100"
-                          : "opacity-0 group-hover:opacity-40"
-                      )}
-                    ></span>
-                    <span class="truncate pr-2 text-sm font-medium">
-                      {draft.title || i18n.t("write.untitledDraft")}
-                    </span>
-                    <span class="text-[11px] text-muted-foreground tabular-nums">
-                      {formatDate(draft.updated_at)}
-                    </span>
-                  </button>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        {:else if filteredPublishedDocs.length === 0}
-          <Empty.Root class="border-0 p-4">
-            <Empty.Header class="gap-1">
-              <Empty.Description class="text-xs">
-                {activeAccountDid === "local"
-                  ? i18n.t("write.loginToSeePublished")
-                  : i18n.t("write.noPublished")}
-              </Empty.Description>
-            </Empty.Header>
-          </Empty.Root>
-        {:else}
-          <ul class="flex flex-col divide-y divide-border">
-            {#each filteredPublishedDocs as doc (doc.uri)}
-              <li>
-                <button
-                  type="button"
-                  class={cn(
-                    "group relative flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-accent/50",
-                    editingRemoteUri === doc.uri && "bg-accent/80"
-                  )}
-                  onclick={() => void openPublished(doc)}
-                >
-                  <span
-                    aria-hidden="true"
-                    class={cn(
-                      "absolute inset-y-2 left-0 w-[2px] rounded-r-full bg-primary transition-opacity",
-                      editingRemoteUri === doc.uri
-                        ? "opacity-100"
-                        : "opacity-0 group-hover:opacity-40"
-                    )}
-                  ></span>
-                  <span class="truncate pr-2 text-sm font-medium">
-                    {doc.title || i18n.t("write.untitledArticle")}
-                  </span>
-                  <span class="truncate text-[11px] text-muted-foreground tabular-nums">
-                    {formatDate(doc.published_at)}{doc.source_domain ? ` · ${doc.source_domain}` : ""}
-                  </span>
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
-    </aside>
-
+    <DraftSidebar
+      {drafts}
+      publishedDocs={filteredPublishedDocs}
+      {publications}
+      bind:selectedPublicationUri
+      {selectedId}
+      {editingRemoteUri}
+      {activeAccountDid}
+      onRefreshPublished={refreshPublished}
+      onOpenDraft={openDraft}
+      onOpenPublished={openPublished}
+    />
     <!-- Editor / Preview -->
     <main class="min-w-0 flex-1 overflow-y-auto bg-muted/25">
       <div class="flex min-h-full flex-col px-6 py-6 sm:px-8 sm:py-8">
@@ -940,7 +760,6 @@
                 class="h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
                 disabled={isReadOnly || activeAccountDid === "local"}
                 onclick={() => {
-                  publicationError = null;
                   publicationDialogOpen = true;
                 }}
               >
@@ -1230,123 +1049,14 @@
   </AlertDialog.Content>
 </AlertDialog.Root>
 
-<Dialog.Root bind:open={publicationDialogOpen}>
-  <Dialog.Content class="sm:max-w-md">
-    <Dialog.Header>
-      <Dialog.Title>{i18n.t("write.newPublication")}</Dialog.Title>
-      <Dialog.Description>{i18n.t("write.newPublicationHint")}</Dialog.Description>
-    </Dialog.Header>
-    <Field.FieldGroup class="gap-4 py-2">
-      <Field.Field data-invalid={publicationError !== null}>
-        <Field.FieldLabel
-          for="new-publication-url"
-          class="text-xs font-medium text-muted-foreground"
-        >
-          {i18n.t("write.publicationUrl")}
-        </Field.FieldLabel>
-        <Input
-          id="new-publication-url"
-          placeholder="https://example.com"
-          aria-invalid={publicationError !== null}
-          bind:value={newPublicationUrl}
-          disabled={creatingPublication}
-        />
-      </Field.Field>
-      <Field.Field data-invalid={publicationError !== null}>
-        <Field.FieldLabel
-          for="new-publication-name"
-          class="text-xs font-medium text-muted-foreground"
-        >
-          {i18n.t("write.publicationName")}
-        </Field.FieldLabel>
-        <Input
-          id="new-publication-name"
-          aria-invalid={publicationError !== null}
-          bind:value={newPublicationName}
-          disabled={creatingPublication}
-        />
-      </Field.Field>
-      <Field.Field>
-        <Field.FieldLabel
-          for="new-publication-description"
-          class="text-xs font-medium text-muted-foreground"
-        >
-          {i18n.t("write.publicationDescription")}
-        </Field.FieldLabel>
-        <Input
-          id="new-publication-description"
-          bind:value={newPublicationDescription}
-          disabled={creatingPublication}
-        />
-      </Field.Field>
-      {#if publicationError}
-        <Field.FieldError class="text-xs">{publicationError}</Field.FieldError>
-      {/if}
-    </Field.FieldGroup>
-    <Dialog.Footer>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={creatingPublication}
-        onclick={() => (publicationDialogOpen = false)}
-      >
-        {i18n.t("bookmark.cancel")}
-      </Button>
-      <Button
-        type="button"
-        disabled={creatingPublication}
-        onclick={() => void handleCreatePublication()}
-      >
-        {#if creatingPublication}
-          <Spinner data-icon="inline-start" />
-        {/if}
-        {i18n.t("write.createPublication")}
-      </Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+<PublicationDialog
+  bind:open={publicationDialogOpen}
+  accountDid={activeAccountDid}
+  onCreated={handlePublicationCreated}
+/>
 
-<Dialog.Root bind:open={historyOpen}>
-  <Dialog.Content class="max-h-[80vh] overflow-y-auto sm:max-w-md">
-    <Dialog.Header>
-      <Dialog.Title>{i18n.t("write.historyTitle")}</Dialog.Title>
-      <Dialog.Description>{i18n.t("write.historyDescription")}</Dialog.Description>
-    </Dialog.Header>
-    {#if versions.length === 0}
-      <Empty.Root class="border-0 p-4">
-        <Empty.Header class="gap-1">
-          <Empty.Description class="text-xs">
-            {i18n.t("write.historyEmpty")}
-          </Empty.Description>
-        </Empty.Header>
-      </Empty.Root>
-    {:else}
-      <ul class="flex max-h-80 flex-col divide-y divide-border overflow-y-auto">
-        {#each versions as version (version.id)}
-          <li class="flex items-center justify-between gap-3 py-2">
-            <div class="flex min-w-0 flex-col">
-              <span class="truncate text-sm font-medium">
-                {version.title || i18n.t("write.untitledDraft")}
-              </span>
-              <span class="text-[11px] text-muted-foreground tabular-nums">
-                {formatDate(version.created_at)} · {i18n.t("common.chars", { count: version.body_markdown.length })}
-              </span>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              class="h-7 shrink-0 px-2.5 text-xs"
-              onclick={() => void handleRestoreVersion(version.id)}
-            >
-              {i18n.t("write.restore")}
-            </Button>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-    <Dialog.Footer>
-      <Button type="button" variant="outline" onclick={() => (historyOpen = false)}>{i18n.t("action.close")}</Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+<HistoryDialog
+  bind:open={historyOpen}
+  {versions}
+  onRestore={handleRestoreVersion}
+/>

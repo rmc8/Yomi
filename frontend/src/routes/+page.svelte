@@ -1,10 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte";
-  import { convertFileSrc } from "@tauri-apps/api/core";
   import { listen as listenEvent } from "@tauri-apps/api/event";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { open as openDialog } from "@tauri-apps/plugin-dialog";
-  import DOMPurify from "dompurify";
   import { cn } from "#lib/utils";
   import { Button } from "#lib/components/ui/button";
   import { Input } from "#lib/components/ui/input";
@@ -35,58 +32,50 @@
   import PenLineIcon from "@lucide/svelte/icons/pen-line";
   import PrinterIcon from "@lucide/svelte/icons/printer";
   import SettingsIcon from "@lucide/svelte/icons/settings";
-  import { i18n, LOCALE_OPTIONS, type Locale } from "#lib/i18n.svelte";
+  import { i18n } from "#lib/i18n.svelte";
   import { hasSensitiveLabel, parseLabels } from "#lib/labels";
-  import { highlightPlain, renderMarkdown, withHeadingIds, type TocEntry } from "#lib/markdown";
-  import { backgroundStore } from "#lib/background.svelte";
+  import { themeStore } from "#lib/theme.svelte";
   import {
-    ACCENT_OPTIONS,
-    FONT_OPTIONS,
-    LABEL_MODE_OPTIONS,
-    themeStore,
-    type AccentColor,
-    type LabelMode,
-    type ReadingFont,
-    type ThemeMode
-  } from "#lib/theme.svelte";
-  import {
-    cacheImage,
-    cleanupRemoteImages,
     discoverSearch,
-    exportData,
     fetchDiscover,
     fetchReader,
     formatError,
     getDocument,
     getLabelRules,
-    importData,
     listAccounts,
     listDocuments,
     listMutedActors,
-    linkPreview,
-    removeMutedActor,
-    loginAppPassword,
-    loginOAuth,
-    logoutAccount,
     randomDocument,
-    searchActors,
+    removeMutedActor,
     searchDocuments,
     setBookmark,
     setLabelRules,
     setRead,
     setScrollPosition,
-    switchAccount,
     syncReadingState,
-    syncActor,
     syncSubscriptions
   } from "#lib/api";
   import type {
     AccountSummary,
-    ActorSearchResult,
     DocumentFilter,
     DocumentRecord,
     MutedActor
   } from "#lib/types";
+  import { createCachedImageLoader } from "#lib/image-loader";
+  import {
+    applyReaderFind,
+    clearReaderFind,
+    createReaderRenderer,
+    estimateMinutes,
+    formatDate as formatDateWithLocale,
+    hydrateReaderImages,
+    parseTags,
+    stepReaderFind as moveReaderFind
+  } from "#lib/reader";
+  import AccountDialog from "#lib/components/reader/AccountDialog.svelte";
+  import SettingsDialog from "#lib/components/reader/SettingsDialog.svelte";
+  import ShortcutsDialog from "#lib/components/reader/ShortcutsDialog.svelte";
+  import SyncDialog from "#lib/components/reader/SyncDialog.svelte";
 
   const SUPPORTED_LANGS = new Set(["ja", "en", "ko", "es", "pt", "fr", "de"]);
   const DISCOVER_CATEGORIES = [
@@ -111,27 +100,6 @@
     { key: "politics", query: "政治" }
   ];
 
-  const SHORTCUTS = [
-    { keys: "/", label: "shortcuts.search" },
-    { keys: "r", label: "shortcuts.random" },
-    { keys: "g", label: "shortcuts.discover" },
-    { keys: "f", label: "shortcuts.following" },
-    { keys: "u", label: "shortcuts.unread" },
-    { keys: "b", label: "shortcuts.bookmarked" },
-    { keys: "Esc", label: "shortcuts.back" },
-    { keys: "?", label: "shortcuts.help" }
-  ];
-
-  const SENSITIVE_LABEL_OPTIONS = [
-    "nsfw",
-    "porn",
-    "adult",
-    "sensitive",
-    "spoiler",
-    "graphic-media",
-    "gore",
-    "violence"
-  ];
 
   function detectDefaultLang(): string {
     if (typeof navigator === "undefined") return "all";
@@ -151,11 +119,6 @@
   let loadingMore = $state(false);
   let confirmRemoveBookmarkOpen = $state(false);
   let syncDialogOpen = $state(false);
-  let syncHandle = $state("");
-  let syncing = $state(false);
-  let syncStatus = $state<string | null>(null);
-  let actorResults = $state<ActorSearchResult[]>([]);
-  let searchingActors = $state(false);
   let fetchingDiscover = $state(false);
   let discoverNotice = $state<string | null>(null);
   let extractingReader = $state(false);
@@ -165,31 +128,23 @@
   let settingsDialogOpen = $state(false);
   let mutedActors = $state<MutedActor[]>([]);
   let accounts = $state<AccountSummary[]>([]);
-  let loginHandle = $state("");
-  let loginPassword = $state("");
-  let loggingIn = $state(false);
-  let showAppPassword = $state(false);
-  let authStatus = $state<string | null>(null);
   let readerPane: HTMLElement | undefined = $state();
   let scrollProgress = $state(0);
   let scrollTimer: ReturnType<typeof setTimeout> | null = null;
   let readerRevealed = $state(false);
   let coverSrc = $state<string | null>(null);
-  let transferSource = $state("markdown");
-  let transferPath = $state("");
-  let transferStatus = $state<string | null>(null);
-  let transferring = $state(false);
   let shortcutsOpen = $state(false);
   let readerFindQuery = $state("");
   let readerFindCount = $state(0);
   let readerFindIndex = $state(0);
   let hiddenLabels = $state<string[]>([]);
   let labelRulesStatus = $state<string | null>(null);
-  let imageCleanupBusy = $state(false);
-  let imageCleanupStatus = $state<string | null>(null);
   let searchNotice = $state<string | null>(null);
   let menuUnlisteners: UnlistenFn[] = [];
-  const imageSrcCache = new Map<string, Promise<string>>();
+  const cachedImageUrl = createCachedImageLoader();
+  const readerRenderer = createReaderRenderer();
+  const { renderBody, tocFor } = readerRenderer;
+  const formatDate = (iso: string) => formatDateWithLocale(iso, i18n.locale);
 
   type UnlistenFn = () => void;
 
@@ -232,135 +187,20 @@
     selectedSensitive && !readerRevealed && themeStore.labelMode !== "show"
   );
 
-  function cachedImageUrl(url: string): Promise<string> {
-    let pending = imageSrcCache.get(url);
-    if (!pending) {
-      pending = cacheImage(url)
-        .then((path) => convertFileSrc(path))
-        .catch(() => url);
-      imageSrcCache.set(url, pending);
-    }
-    return pending;
-  }
-
-  function clearReaderFind() {
-    if (!readerPane) return;
-    const marks = readerPane.querySelectorAll("mark.yomi-find");
-    for (const mark of marks) {
-      const parent = mark.parentNode;
-      if (!parent) continue;
-      parent.replaceChild(document.createTextNode(mark.textContent ?? ""), mark);
-      parent.normalize();
-    }
-  }
-
-  function applyReaderFind() {
-    if (!readerPane) return;
-    clearReaderFind();
-    const query = readerFindQuery.trim();
-    if (!query) {
-      readerFindCount = 0;
-      readerFindIndex = 0;
-      return;
-    }
-    const root = readerPane.querySelector(".prose-yomi");
-    if (!root) return;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    const nodes: Text[] = [];
-    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
-    const lower = query.toLowerCase();
-    let total = 0;
-    for (const node of nodes) {
-      if (!node.nodeValue) continue;
-      const text = node.nodeValue;
-      const lowered = text.toLowerCase();
-      if (!lowered.includes(lower)) continue;
-      const frag = document.createDocumentFragment();
-      let cursor = 0;
-      let found = lowered.indexOf(lower, cursor);
-      while (found !== -1) {
-        if (found > cursor) frag.appendChild(document.createTextNode(text.slice(cursor, found)));
-        const mark = document.createElement("mark");
-        mark.className = "yomi-find";
-        mark.textContent = text.slice(found, found + query.length);
-        frag.appendChild(mark);
-        total++;
-        cursor = found + query.length;
-        found = lowered.indexOf(lower, cursor);
-      }
-      if (cursor < text.length) frag.appendChild(document.createTextNode(text.slice(cursor)));
-      node.parentNode?.replaceChild(frag, node);
-    }
-    readerFindCount = total;
-    if (total > 0) {
-      readerFindIndex = 0;
-      focusFindMark(0);
-    } else {
-      readerFindIndex = 0;
-    }
-  }
-
-  function focusFindMark(index: number) {
-    if (!readerPane) return;
-    const marks = readerPane.querySelectorAll<HTMLElement>("mark.yomi-find");
-    marks.forEach((m) => m.classList.remove("yomi-find-active"));
-    const target = marks[index];
-    if (!target) return;
-    target.classList.add("yomi-find-active");
-    target.scrollIntoView({ block: "center", behavior: "smooth" });
+  function runApplyReaderFind() {
+    const result = applyReaderFind(readerPane, readerFindQuery);
+    readerFindCount = result.count;
+    readerFindIndex = result.index;
   }
 
   function stepReaderFind(delta: number) {
-    if (readerFindCount === 0) return;
-    readerFindIndex = (readerFindIndex + delta + readerFindCount) % readerFindCount;
-    focusFindMark(readerFindIndex);
+    readerFindIndex = moveReaderFind(readerPane, readerFindCount, readerFindIndex, delta);
   }
 
-  async function hydrateReaderImages() {
+  async function syncReaderImagesAndFind() {
     await tick();
-    if (!readerPane) return;
-    const imgs = readerPane.querySelectorAll<HTMLImageElement>(".prose-yomi img");
-    for (const img of imgs) {
-      const remote = img.dataset.remoteSrc ?? img.getAttribute("src");
-      if (!remote || !/^https?:/i.test(remote)) continue;
-      img.dataset.remoteSrc = remote;
-      void cachedImageUrl(remote).then((src) => {
-        if (img.dataset.remoteSrc === remote) img.src = src;
-      });
-    }
-    const cards = readerPane.querySelectorAll<HTMLElement>(".yomi-og-card[data-url]");
-    for (const card of cards) {
-      if (card.dataset.ogLoaded === "1") continue;
-      const url = card.dataset.url;
-      if (!url) continue;
-      card.dataset.ogLoaded = "1";
-      void linkPreview(url)
-        .then((preview) => {
-          const title = preview.title?.trim();
-          if (!title) return;
-          const a = card.querySelector("a");
-          if (!a) return;
-          const titleEl = card.querySelector<HTMLElement>(".yomi-og-title");
-          if (titleEl) titleEl.textContent = title;
-          const urlEl = card.querySelector<HTMLElement>(".yomi-og-url");
-          if (urlEl) urlEl.textContent = preview.site_name ?? new URL(url).hostname;
-          if (preview.description) {
-            const desc = document.createElement("span");
-            desc.className = "yomi-og-desc";
-            desc.textContent = preview.description;
-            a.append(desc);
-          }
-          if (preview.image) {
-            const img = document.createElement("img");
-            img.className = "yomi-og-image";
-            img.setAttribute("loading", "lazy");
-            img.src = preview.image;
-            a.prepend(img);
-          }
-          card.classList.add("yomi-og-loaded");
-        })
-        .catch(() => {});
-    }
+    await hydrateReaderImages(readerPane, cachedImageUrl);
+    runApplyReaderFind();
   }
 
   $effect(() => {
@@ -384,15 +224,15 @@
     const syncedAt = selectedDoc?.synced_at;
     const hasBody = Boolean(selectedDoc?.extracted_html || selectedDoc?.text_content);
     if (!key || !hasBody) return;
-    void syncedAt;
-    void hydrateReaderImages().then(() => applyReaderFind());
+      void syncedAt;
+      void syncReaderImagesAndFind();
   });
 
   $effect(() => {
     const docKey = selectedDoc?.uri;
     readerFindQuery;
     if (!docKey) return;
-    void tick().then(() => applyReaderFind());
+      void tick().then(() => runApplyReaderFind());
   });
 
   // Automatically extract external article bodies once per document when the record has no body.
@@ -451,54 +291,6 @@
     }
   }
 
-  async function handleExport(format: "zip" | "json") {
-    transferring = true;
-    transferStatus = null;
-    try {
-      const path = await exportData(format);
-      transferStatus = i18n.t("status.exported", { path });
-    } catch (err) {
-      transferStatus = i18n.t("status.exportFailed", { error: formatError(err) });
-    } finally {
-      transferring = false;
-    }
-  }
-
-  async function handlePickImportFile() {
-    try {
-      if (transferSource === "whitewind") return;
-      const selected = await openDialog({
-        multiple: false,
-        directory: transferSource === "markdown",
-        filters:
-          transferSource === "markdown"
-            ? undefined
-            : [{ name: "Feed XML", extensions: ["xml", "rss", "atom"] }]
-      });
-      if (typeof selected === "string") {
-        transferPath = selected;
-      }
-    } catch (err) {
-      transferStatus = i18n.t("status.importFailed", { error: formatError(err) });
-    }
-  }
-
-  async function handleImport() {
-    const path = transferPath.trim();
-    if (!path) return;
-    transferring = true;
-    transferStatus = null;
-    try {
-      const count = await importData(transferSource, path);
-      transferStatus = i18n.t("status.imported", { count });
-      transferPath = "";
-      await refreshList();
-    } catch (err) {
-      transferStatus = i18n.t("status.importFailed", { error: formatError(err) });
-    } finally {
-      transferring = false;
-    }
-  }
 
   function buildFilter(): DocumentFilter {
     const filter: DocumentFilter = {};
@@ -584,7 +376,7 @@
   }
 
   function backToList() {
-    clearReaderFind();
+    clearReaderFind(readerPane);
     readerFindQuery = "";
     readerFindCount = 0;
     selectedUri = null;
@@ -649,38 +441,6 @@
     }
   }
 
-  async function handleSync(targetOverride?: string) {
-    const target = (targetOverride ?? syncHandle).trim();
-    if (!target) return;
-    syncing = true;
-    syncStatus = null;
-    try {
-      const count = await syncActor(target);
-      syncStatus = i18n.t("status.synced", { target, count });
-      await refreshList();
-    } catch (err) {
-      syncStatus = i18n.t("status.syncFailed", { error: formatError(err) });
-    } finally {
-      syncing = false;
-    }
-  }
-
-  async function handleSearchActors() {
-    const q = syncHandle.trim();
-    if (!q) return;
-    searchingActors = true;
-    syncStatus = null;
-    try {
-      actorResults = await searchActors(q);
-      if (actorResults.length === 0) {
-        syncStatus = i18n.t("status.accountNotFound");
-      }
-    } catch (err) {
-      syncStatus = i18n.t("status.searchFailed", { error: formatError(err) });
-    } finally {
-      searchingActors = false;
-    }
-  }
 
   async function handleFetchDiscover() {
     fetchingDiscover = true;
@@ -736,223 +496,7 @@
     }, 200);
   }
 
-  function formatDate(iso: string): string {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleDateString(i18n.locale, {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    });
-  }
-
-  function parseTags(json: string | null): string[] {
-    if (!json) return [];
-    try {
-      const parsed = JSON.parse(json);
-      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string") : [];
-    } catch {
-      return [];
-    }
-  }
-
-  function estimateMinutes(contentLength: number): number {
-    if (!contentLength) return 1;
-    return Math.max(1, Math.round(contentLength / 400));
-  }
-
-  const renderedCache = new Map<string, string>();
-  const tocCache = new Map<string, TocEntry[]>();
   const readerToc = $derived(tocFor(selectedDoc?.uri));
-
-  function resolveUrl(raw: string, base: string | null): string {
-    if (!base || !raw) return raw;
-    if (/^(https?:|mailto:|#|data:)/i.test(raw)) return raw;
-    try {
-      return new URL(raw, base).toString();
-    } catch {
-      return raw;
-    }
-  }
-
-  function hasMarkdownBody(doc: DocumentRecord): boolean {
-    if (!doc.text_content) return false;
-    if (!doc.extracted_html) return true;
-    if (
-      doc.content_type &&
-      doc.content_type !== "at.markpub.markdown" &&
-      doc.content_type !== "site.standard.document"
-    ) {
-      return false;
-    }
-    return /(^|\n)(#{1,6}\s|```)/.test(doc.text_content);
-  }
-
-  function renderBody(doc: DocumentRecord): string {
-    const useMarkdown = hasMarkdownBody(doc);
-    const cacheKey = `${doc.uri}|${doc.synced_at}|${useMarkdown ? "md" : doc.extracted_html ? "html" : "empty"}`;
-    const cached = renderedCache.get(cacheKey);
-    if (cached !== undefined) return cached;
-
-    let rawHtml = "";
-    if (useMarkdown && doc.text_content) {
-      const normalized = doc.text_content.replace(
-        /^```([a-zA-Z0-9_-]+):([^\n]+)$/gm,
-        (_, lang: string, title: string) =>
-          `<div class="code-title">${title.trim()}</div>\n\`\`\`${lang}`
-      );
-      rawHtml = renderMarkdown(normalized);
-    } else if (doc.extracted_html) {
-      rawHtml = doc.extracted_html;
-    }
-
-    const sanitized = DOMPurify.sanitize(rawHtml, {
-      ADD_ATTR: ["target", "rel", "loading"]
-    });
-
-    let finalHtml = sanitized;
-    if (typeof DOMParser !== "undefined") {
-      const parsed = new DOMParser().parseFromString(sanitized, "text/html");
-      const base = doc.canonical_url ?? (doc.source_domain ? `https://${doc.source_domain}` : null);
-      if (!useMarkdown) {
-        for (const pre of parsed.querySelectorAll("pre")) {
-          const code = pre.querySelector("code");
-          if (!code || code.classList.contains("hljs")) continue;
-          const cls = code.getAttribute("class") ?? "";
-          const match = cls.match(/language-([\w-]+)/);
-          const lang = match ? match[1] : "";
-          code.textContent = code.textContent ?? "";
-          code.setAttribute("class", `hljs${lang ? ` language-${lang}` : ""}`);
-          code.setAttribute("data-lang", lang);
-        }
-      }
-      for (const img of parsed.querySelectorAll("img")) {
-        const src = img.getAttribute("src");
-        if (src) img.setAttribute("src", resolveUrl(src, base));
-        img.setAttribute("loading", "lazy");
-      }
-      for (const a of parsed.querySelectorAll("a")) {
-        const href = a.getAttribute("href");
-        if (href) {
-          const abs = resolveUrl(href, base);
-          a.setAttribute("href", abs);
-          if (/^https?:/i.test(abs)) {
-            a.setAttribute("target", "_blank");
-            a.setAttribute("rel", "noopener noreferrer");
-          }
-        }
-      }
-      for (const code of parsed.querySelectorAll("pre > code.language-atomic-answer")) {
-        const pre = code.parentElement;
-        if (!pre) continue;
-        const raw = code.textContent ?? "";
-        const [head, points = ""] = raw.split(/\n---\n/);
-        const lines = head.split("\n");
-        const question = lines
-          .find((line) => /^Q[:：]/.test(line))
-          ?.replace(/^Q[:：]\s*/, "")
-          .trim();
-        const answerStart = lines.findIndex((line) => /^A[:：]/.test(line));
-        const answer =
-          answerStart >= 0
-            ? [
-                lines[answerStart].replace(/^A[:：]\s*/, ""),
-                ...lines.slice(answerStart + 1)
-              ]
-                .join(" ")
-                .trim()
-            : "";
-        const bullets = points
-          .split("\n")
-          .map((line) => line.trim())
-          .filter((line) => /^[-*]\s+/.test(line))
-          .map((line) => line.replace(/^[-*]\s+/, ""));
-
-        const card = parsed.createElement("div");
-        card.className = "yomi-summary";
-        if (question) {
-          const q = parsed.createElement("p");
-          q.className = "yomi-summary-q";
-          q.textContent = question;
-          card.append(q);
-        }
-        if (answer) {
-          const a2 = parsed.createElement("p");
-          a2.className = "yomi-summary-a";
-          a2.textContent = answer;
-          card.append(a2);
-        }
-        if (bullets.length > 0) {
-          const ul = parsed.createElement("ul");
-          for (const bullet of bullets) {
-            const li = parsed.createElement("li");
-            li.textContent = bullet;
-            ul.append(li);
-          }
-          card.append(ul);
-        }
-        pre.replaceWith(card);
-      }
-      finalHtml = parsed.body.innerHTML;
-    }
-    if (typeof DOMParser !== "undefined") {
-      const ogDoc = new DOMParser().parseFromString(finalHtml, "text/html");
-      for (const p of ogDoc.querySelectorAll("p")) {
-        const links = p.querySelectorAll("a");
-        if (links.length !== 1) continue;
-        const a = links[0];
-        const href = a.getAttribute("href") ?? "";
-        if (!/^https?:\/\//i.test(href)) continue;
-        const text = (p.textContent ?? "").trim();
-        if (text !== href && text !== a.textContent?.trim()) continue;
-        if (p.children.length !== 1) continue;
-        const card = ogDoc.createElement("div");
-        card.className = "yomi-og-card";
-        card.setAttribute("data-url", href);
-        card.innerHTML =
-          `<a href="${href.replace(/"/g, "&quot;")}" target="_blank" rel="noopener noreferrer">` +
-          `<span class="yomi-og-title">${escapeHtml(href)}</span>` +
-          `<span class="yomi-og-url">${escapeHtml(href)}</span>` +
-          `</a>`;
-        p.replaceWith(card);
-      }
-      finalHtml = ogDoc.body.innerHTML;
-    }
-    if (typeof DOMParser !== "undefined") {
-      const hlDoc = new DOMParser().parseFromString(finalHtml, "text/html");
-      let changed = false;
-      for (const code of hlDoc.querySelectorAll("pre > code.hljs[data-lang]")) {
-        const lang = code.getAttribute("data-lang") ?? "";
-        const text = code.textContent ?? "";
-        if (code.querySelector("span.hljs-keyword,span.hljs-string,span.hljs-number,span.hljs-title")) {
-          continue;
-        }
-        code.innerHTML = highlightPlain(text, lang);
-        code.removeAttribute("data-lang");
-        changed = true;
-      }
-      if (changed) finalHtml = hlDoc.body.innerHTML;
-    }
-    const withIds = withHeadingIds(finalHtml);
-    finalHtml = withIds.html;
-    tocCache.set(doc.uri, withIds.toc);
-
-    renderedCache.set(cacheKey, finalHtml);
-    return finalHtml;
-  }
-
-  function tocFor(uri: string | null | undefined): TocEntry[] {
-    if (!uri) return [];
-    return tocCache.get(uri) ?? [];
-  }
-
-  function escapeHtml(value: string): string {
-    return value
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
 
   async function refreshAccounts() {
     try {
@@ -990,18 +534,6 @@
     }
   }
 
-  async function handleCleanupImages() {
-    imageCleanupBusy = true;
-    imageCleanupStatus = null;
-    try {
-      const count = await cleanupRemoteImages();
-      imageCleanupStatus = i18n.t("settings.imageCleanupResult", { count });
-    } catch (err) {
-      imageCleanupStatus = i18n.t("settings.imageCleanupFailed", { error: formatError(err) });
-    } finally {
-      imageCleanupBusy = false;
-    }
-  }
 
   async function registerMenuEvents() {
     if (!("__TAURI_INTERNALS__" in window)) return;
@@ -1028,40 +560,6 @@
     }
   }
 
-  async function handleOAuthLogin() {
-    loggingIn = true;
-    authStatus = i18n.t("auth.browserPending");
-    try {
-      const account = await loginOAuth(loginHandle.trim(), i18n.locale);
-      authStatus = i18n.t("auth.loggedIn", { handle: account.handle });
-      await refreshAccounts();
-      void syncSubscriptionsAndRefresh();
-    } catch (err) {
-      authStatus = i18n.t("auth.oauthFailed", { error: formatError(err) });
-    } finally {
-      loggingIn = false;
-    }
-  }
-
-  async function handleLogin() {
-    const h = loginHandle.trim();
-    const p = loginPassword.trim();
-    if (!h || !p) return;
-    loggingIn = true;
-    authStatus = null;
-    try {
-      const account = await loginAppPassword(h, p);
-      loginPassword = "";
-      authStatus = i18n.t("auth.loggedIn", { handle: account.handle });
-      await refreshAccounts();
-      void syncSubscriptionsAndRefresh();
-    } catch (err) {
-      authStatus = i18n.t("auth.loginFailed", { error: formatError(err) });
-    } finally {
-      loggingIn = false;
-    }
-  }
-
   async function syncSubscriptionsAndRefresh() {
     try {
       await syncSubscriptions();
@@ -1072,31 +570,20 @@
     }
   }
 
-  async function handleSwitchAccount(did: string) {
-    try {
-      await switchAccount(did);
-      authStatus = i18n.t("auth.switched");
-      await refreshAccounts();
-      await syncReadingState().catch(() => 0);
-      void syncSubscriptionsAndRefresh();
-      void refreshList();
-    } catch (err) {
-      authStatus = i18n.t("auth.switchFailed", { error: formatError(err) });
-    }
+  async function handleSignedIn() {
+    await refreshAccounts();
+    void syncSubscriptionsAndRefresh();
   }
 
-  async function handleLogout(did: string) {
-    try {
-      await logoutAccount(did);
-      authStatus = i18n.t("auth.loggedOut");
-      await refreshAccounts();
-    } catch (err) {
-      authStatus = i18n.t("auth.logoutFailed", { error: formatError(err) });
-    }
+  async function handleSwitched() {
+    await refreshAccounts();
+    await syncReadingState().catch(() => 0);
+    void syncSubscriptionsAndRefresh();
+    void refreshList();
   }
 
-  function shortDid(did: string): string {
-    return did.length > 28 ? `${did.slice(0, 18)}…${did.slice(-6)}` : did;
+  async function handleLoggedOut() {
+    await refreshAccounts();
   }
 
   onMount(() => {
@@ -1157,14 +644,14 @@
             placeholder={i18n.t("reader.findPlaceholder")}
             class="h-8 w-40 text-xs"
             bind:value={readerFindQuery}
-            oninput={() => applyReaderFind()}
+            oninput={() => runApplyReaderFind()}
             onkeydown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
                 stepReaderFind(e.shiftKey ? -1 : 1);
               } else if (e.key === "Escape") {
                 readerFindQuery = "";
-                applyReaderFind();
+                runApplyReaderFind();
               }
             }}
           />
@@ -1471,7 +958,6 @@
           variant="secondary"
           size="sm"
           onclick={() => {
-            authStatus = null;
             accountDialogOpen = true;
           }}
         >
@@ -1707,549 +1193,24 @@
   </AlertDialog.Content>
 </AlertDialog.Root>
 
-<Dialog.Root bind:open={accountDialogOpen}>
-  <Dialog.Content class="sm:max-w-md">
-    <Dialog.Header>
-      <Dialog.Title>{i18n.t("account.title")}</Dialog.Title>
-      <Dialog.Description>
-        {i18n.t("account.description")}
-      </Dialog.Description>
-    </Dialog.Header>
+<AccountDialog
+  bind:open={accountDialogOpen}
+  {accounts}
+  onSignedIn={handleSignedIn}
+  onSwitched={handleSwitched}
+  onLoggedOut={handleLoggedOut}
+/>
 
-    <div class="flex flex-col gap-4">
-      {#if accounts.length > 0}
-        <div class="flex flex-col gap-1.5">
-          {#each accounts as acc (acc.did)}
-            <div
-              class={cn(
-                "flex items-center gap-2.5 rounded-lg border px-3 py-2",
-                acc.is_active ? "border-border bg-accent/50" : "border-transparent"
-              )}
-            >
-              <div
-                class="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary"
-              >
-                {acc.handle.slice(0, 1).toUpperCase() || "Y"}
-              </div>
-              <div class="min-w-0 flex-1 leading-tight">
-                <div class="truncate text-sm font-medium">@{acc.handle}</div>
-                <div class="truncate text-xs text-muted-foreground">{shortDid(acc.did)}</div>
-              </div>
-              {#if acc.is_active}
-                <span class="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  <span class="size-1.5 rounded-full bg-primary"></span>
-                  {i18n.t("account.active")}
-                </span>
-              {:else}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onclick={() => void handleSwitchAccount(acc.did)}
-                >
-                  {i18n.t("account.switch")}
-                </Button>
-              {/if}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onclick={() => void handleLogout(acc.did)}
-              >
-                {i18n.t("account.remove")}
-              </Button>
-            </div>
-          {/each}
-        </div>
+<SyncDialog bind:open={syncDialogOpen} onSynced={refreshList} />
 
-        <Separator />
-      {/if}
+<SettingsDialog
+  bind:open={settingsDialogOpen}
+  {hiddenLabels}
+  {labelRulesStatus}
+  {mutedActors}
+  onHiddenLabelsChange={updateHiddenLabels}
+  onUnmute={handleUnmute}
+  onImported={refreshList}
+/>
 
-      <div class="flex flex-col gap-3">
-        <Input
-          placeholder={i18n.t("account.handlePlaceholder")}
-          autocapitalize="none"
-          autocorrect="off"
-          autocomplete="off"
-          spellcheck={false}
-          bind:value={loginHandle}
-        />
-        <Button
-          type="button"
-          class="w-full"
-          onclick={() => void handleOAuthLogin()}
-        >
-          {loggingIn ? i18n.t("account.oauthRetry") : i18n.t("account.oauthLogin")}
-        </Button>
-
-        <div class="flex justify-center">
-          <button
-            type="button"
-            class="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-            onclick={() => (showAppPassword = !showAppPassword)}
-          >
-            {showAppPassword ? i18n.t("account.hideAppPassword") : i18n.t("account.showAppPassword")}
-          </button>
-        </div>
-
-        {#if showAppPassword}
-          <form
-            class="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3"
-            onsubmit={(e) => {
-              e.preventDefault();
-              void handleLogin();
-            }}
-          >
-            <Input
-              type="password"
-              placeholder="App Password (xxxx-xxxx-xxxx-xxxx)"
-              bind:value={loginPassword}
-            />
-            <Button type="submit" variant="secondary" class="w-full" disabled={loggingIn}>
-              {loggingIn ? i18n.t("account.loggingIn") : i18n.t("account.appPasswordLogin")}
-            </Button>
-          </form>
-        {/if}
-
-        {#if authStatus}
-          <p class="text-xs text-muted-foreground">{authStatus}</p>
-        {/if}
-      </div>
-    </div>
-  </Dialog.Content>
-</Dialog.Root>
-
-<Dialog.Root bind:open={syncDialogOpen}>
-  <Dialog.Content>
-    <Dialog.Header>
-      <Dialog.Title>{i18n.t("sync.title")}</Dialog.Title>
-      <Dialog.Description>
-        {i18n.t("sync.description")}
-      </Dialog.Description>
-    </Dialog.Header>
-
-    <form
-      class="flex flex-col gap-3"
-      onsubmit={(e) => {
-        e.preventDefault();
-        void handleSync();
-      }}
-    >
-      <div class="flex items-center gap-2">
-        <Input
-          placeholder={i18n.t("sync.placeholder")}
-          autocapitalize="none"
-          autocorrect="off"
-          autocomplete="off"
-          spellcheck={false}
-          bind:value={syncHandle}
-        />
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={searchingActors}
-          onclick={() => void handleSearchActors()}
-        >
-          <SearchIcon data-icon="inline-start" />
-          {searchingActors ? i18n.t("sync.searching") : i18n.t("sync.find")}
-        </Button>
-      </div>
-
-      {#if actorResults.length > 0}
-        <ul class="flex max-h-56 flex-col divide-y divide-border overflow-y-auto rounded-md border border-border">
-          {#each actorResults as actor (actor.did)}
-            <li class="flex items-center justify-between gap-3 px-3 py-2">
-              <div class="min-w-0 flex-1">
-                <p class="truncate text-sm font-medium">
-                  {actor.display_name || actor.handle}
-                </p>
-                <p class="truncate text-xs text-muted-foreground">@{actor.handle}</p>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={syncing}
-                onclick={() => void handleSync(actor.did)}
-              >
-                {i18n.t("sync.syncOne")}
-              </Button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-
-      {#if syncStatus}
-        <p class="text-sm text-muted-foreground">{syncStatus}</p>
-      {/if}
-      <Dialog.Footer>
-        <Button type="button" variant="outline" onclick={() => (syncDialogOpen = false)}>
-          {i18n.t("sync.close")}
-        </Button>
-        <Button type="submit" disabled={syncing}>
-          <RefreshCwIcon data-icon="inline-start" />
-          {syncing ? i18n.t("sync.syncing") : i18n.t("sync.sync")}
-        </Button>
-      </Dialog.Footer>
-    </form>
-  </Dialog.Content>
-</Dialog.Root>
-
-<!-- Settings Dialog -->
-<Dialog.Root bind:open={settingsDialogOpen}>
-  <Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-md">
-    <Dialog.Header>
-      <Dialog.Title>{i18n.t("settings.title")}</Dialog.Title>
-      <Dialog.Description>{i18n.t("settings.description")}</Dialog.Description>
-    </Dialog.Header>
-
-    <div class="flex flex-col gap-5 py-2">
-      <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.theme")}</span>
-        <Tabs.Root
-          value={themeStore.mode}
-          onValueChange={(v) => themeStore.set(v as ThemeMode)}
-        >
-          <Tabs.List class="grid w-full grid-cols-3">
-            <Tabs.Trigger value="system">{i18n.t("settings.system")}</Tabs.Trigger>
-            <Tabs.Trigger value="light">{i18n.t("settings.light")}</Tabs.Trigger>
-            <Tabs.Trigger value="dark">{i18n.t("settings.dark")}</Tabs.Trigger>
-          </Tabs.List>
-        </Tabs.Root>
-      </div>
-
-      <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.accent")}</span>
-        <Select.Root
-          type="single"
-          value={themeStore.accent}
-          onValueChange={(v) => {
-            if (v) themeStore.setAccent(v as AccentColor);
-          }}
-        >
-          <Select.Trigger class="w-full" aria-label={i18n.t("settings.accentAria")}>
-            {i18n.t(`accent.${themeStore.accent}`)}
-          </Select.Trigger>
-          <Select.Content>
-            <Select.Group>
-              {#each ACCENT_OPTIONS as opt (opt.value)}
-                <Select.Item value={opt.value} label={i18n.t(`accent.${opt.value}`)}>
-                  {i18n.t(`accent.${opt.value}`)}
-                </Select.Item>
-              {/each}
-            </Select.Group>
-          </Select.Content>
-        </Select.Root>
-      </div>
-
-      <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.font")}</span>
-        <Select.Root
-          type="single"
-          value={themeStore.fontFamily}
-          onValueChange={(v) => {
-            if (v) themeStore.setFontFamily(v as ReadingFont);
-          }}
-        >
-          <Select.Trigger class="w-full" aria-label={i18n.t("settings.fontAria")}>
-            {i18n.t(`font.${themeStore.fontFamily}`)}
-          </Select.Trigger>
-          <Select.Content>
-            <Select.Group>
-              {#each FONT_OPTIONS as opt (opt.value)}
-                <Select.Item value={opt.value} label={i18n.t(`font.${opt.value}`)}>
-                  {i18n.t(`font.${opt.value}`)}
-                </Select.Item>
-              {/each}
-            </Select.Group>
-          </Select.Content>
-        </Select.Root>
-      </div>
-
-      <Field.Field>
-        <div class="flex items-center justify-between">
-          <Field.FieldLabel
-            for="settings-font-size"
-            class="text-xs font-medium text-muted-foreground"
-          >
-            {i18n.t("settings.fontSize")}
-          </Field.FieldLabel>
-          <span class="text-xs text-muted-foreground tabular-nums">
-            {themeStore.fontSize}px
-          </span>
-        </div>
-        <Slider
-          id="settings-font-size"
-          type="single"
-          min={14}
-          max={24}
-          step={1}
-          value={themeStore.fontSize}
-          onValueChange={(value) => {
-            if (typeof value === "number") {
-              themeStore.setFontSize(value);
-            }
-          }}
-          aria-label={i18n.t("settings.fontSizeAria")}
-        />
-      </Field.Field>
-
-      <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.labels")}</span>
-        <Select.Root
-          type="single"
-          value={themeStore.labelMode}
-          onValueChange={(v) => {
-            if (v) themeStore.setLabelMode(v as LabelMode);
-          }}
-        >
-          <Select.Trigger class="w-full" aria-label={i18n.t("settings.labelsAria")}>
-            {i18n.t(`label.${themeStore.labelMode}`)}
-          </Select.Trigger>
-          <Select.Content>
-            <Select.Group>
-              {#each LABEL_MODE_OPTIONS as opt (opt.value)}
-                <Select.Item value={opt.value} label={i18n.t(`label.${opt.value}`)}>
-                  {i18n.t(`label.${opt.value}`)}
-                </Select.Item>
-              {/each}
-            </Select.Group>
-          </Select.Content>
-        </Select.Root>
-      </div>
-
-      <Field.FieldGroup class="gap-2">
-        <Field.Field>
-          <Field.FieldLabel
-            for="settings-hidden-labels"
-            class="text-xs font-medium text-muted-foreground"
-          >
-            {i18n.t("settings.hiddenLabels")}
-          </Field.FieldLabel>
-          <Field.FieldDescription class="text-xs">
-            {i18n.t("settings.hiddenLabelsDescription")}
-          </Field.FieldDescription>
-          <ToggleGroup.Root
-            type="multiple"
-            value={hiddenLabels}
-            onValueChange={(next) => {
-              if (Array.isArray(next)) void updateHiddenLabels(next.map(String));
-            }}
-            spacing={1}
-            variant="outline"
-            class="flex-wrap"
-            aria-labelledby="settings-hidden-labels"
-          >
-            {#each SENSITIVE_LABEL_OPTIONS as label (label)}
-              <ToggleGroup.Item value={label} size="sm" class="h-7 px-2.5 text-xs">
-                {label}
-              </ToggleGroup.Item>
-            {/each}
-          </ToggleGroup.Root>
-          {#if labelRulesStatus}
-            <Field.FieldError class="text-xs">{labelRulesStatus}</Field.FieldError>
-          {/if}
-        </Field.Field>
-      </Field.FieldGroup>
-
-      <Field.FieldGroup class="gap-3">
-        <Field.Field orientation="horizontal" class="justify-between">
-          <Field.FieldLabel for="settings-background-sync" class="font-normal">
-            {i18n.t("settings.backgroundSync")}
-          </Field.FieldLabel>
-          <Switch
-            id="settings-background-sync"
-            checked={backgroundStore.backgroundSync}
-            onCheckedChange={(checked) =>
-              backgroundStore.setBackgroundSync(checked)}
-          />
-        </Field.Field>
-        <Field.Field orientation="horizontal" class="justify-between">
-          <Field.FieldLabel for="settings-notify-new" class="font-normal">
-            {i18n.t("settings.notifyNew")}
-          </Field.FieldLabel>
-          <Switch
-            id="settings-notify-new"
-            checked={backgroundStore.notifyNew}
-            onCheckedChange={(checked) => backgroundStore.setNotifyNew(checked)}
-          />
-        </Field.Field>
-      </Field.FieldGroup>
-
-      <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.images")}</span>
-        <div class="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={imageCleanupBusy}
-            onclick={() => void handleCleanupImages()}
-          >
-            {#if imageCleanupBusy}
-              <Spinner data-icon="inline-start" />
-            {/if}
-            {i18n.t("settings.imageCleanup")}
-          </Button>
-        </div>
-        {#if imageCleanupStatus}
-          <p class="text-xs text-muted-foreground">{imageCleanupStatus}</p>
-        {/if}
-      </div>
-
-      <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.muted")}</span>
-        {#if mutedActors.length === 0}
-          <p class="text-xs text-muted-foreground">{i18n.t("settings.mutedEmpty")}</p>
-        {:else}
-          <ul class="flex flex-col divide-y divide-border rounded-md border border-border">
-            {#each mutedActors as actor (actor.did)}
-              <li class="flex items-center justify-between gap-2 px-3 py-2">
-                <span class="truncate text-xs">
-                  {actor.handle ? `@${actor.handle}` : actor.did}
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  class="h-7 shrink-0 px-2 text-xs"
-                  onclick={() => void handleUnmute(actor.did)}
-                >
-                  {i18n.t("settings.unmute")}
-                </Button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
-
-      <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.language")}</span>
-        <Select.Root
-          type="single"
-          value={i18n.locale}
-          onValueChange={(v) => i18n.set(v as Locale)}
-        >
-          <Select.Trigger class="w-full" aria-label={i18n.t("settings.languageAria")}>
-            {LOCALE_OPTIONS.find((o) => o.value === i18n.locale)?.label ?? i18n.locale}
-          </Select.Trigger>
-          <Select.Content>
-            <Select.Group>
-              {#each LOCALE_OPTIONS as opt (opt.value)}
-                <Select.Item value={opt.value} label={opt.label}>
-                  {opt.label}
-                </Select.Item>
-              {/each}
-            </Select.Group>
-          </Select.Content>
-        </Select.Root>
-      </div>
-
-      <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.export")}</span>
-        <div class="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={transferring}
-            onclick={() => void handleExport("zip")}
-          >
-            Markdown ZIP
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={transferring}
-            onclick={() => void handleExport("json")}
-          >
-            JSON
-          </Button>
-        </div>
-      </div>
-
-      <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.import")}</span>
-        <div class="flex flex-wrap items-center gap-2">
-          <Select.Root
-            type="single"
-            value={transferSource}
-            onValueChange={(v) => {
-              if (v) transferSource = v;
-            }}
-          >
-            <Select.Trigger size="sm" class="w-36 text-xs" aria-label={i18n.t("settings.importSource")}>
-              {transferSource}
-            </Select.Trigger>
-            <Select.Content>
-              <Select.Group>
-                <Select.Item value="markdown" label="Markdown">Markdown</Select.Item>
-                <Select.Item value="wordpress" label="WordPress WXR">WordPress WXR</Select.Item>
-                <Select.Item value="rss" label="RSS">RSS</Select.Item>
-                <Select.Item value="atom" label="Atom">Atom</Select.Item>
-                <Select.Item value="whitewind" label="WhiteWind">WhiteWind</Select.Item>
-              </Select.Group>
-            </Select.Content>
-          </Select.Root>
-          {#if transferSource !== "whitewind"}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={transferring}
-              onclick={() => void handlePickImportFile()}
-            >
-              {i18n.t("settings.importBrowse")}
-            </Button>
-          {/if}
-          <Input
-            placeholder={i18n.t("settings.importPlaceholder")}
-            class="h-8 min-w-0 flex-1 text-xs"
-            bind:value={transferPath}
-          />
-          <Button
-            type="button"
-            size="sm"
-            disabled={transferring || !transferPath.trim()}
-            onclick={() => void handleImport()}
-          >
-            {i18n.t("settings.importAction")}
-          </Button>
-        </div>
-        {#if transferStatus}
-          <p class="break-all text-xs text-muted-foreground">{transferStatus}</p>
-        {/if}
-      </div>
-    </div>
-
-    <Dialog.Footer>
-      <Button type="button" variant="outline" onclick={() => (settingsDialogOpen = false)}>
-        {i18n.t("action.close")}
-      </Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
-
-<Dialog.Root bind:open={shortcutsOpen}>
-  <Dialog.Content class="sm:max-w-sm">
-    <Dialog.Header>
-      <Dialog.Title>{i18n.t("shortcuts.title")}</Dialog.Title>
-    </Dialog.Header>
-    <ul class="flex flex-col gap-2 py-2 text-sm">
-      {#each SHORTCUTS as item (item.keys)}
-        <li class="flex items-center justify-between gap-3">
-          <span class="text-muted-foreground">{i18n.t(item.label)}</span>
-          <kbd class="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs">
-            {item.keys}
-          </kbd>
-        </li>
-      {/each}
-    </ul>
-    <Dialog.Footer>
-      <Button type="button" variant="outline" onclick={() => (shortcutsOpen = false)}>
-        {i18n.t("action.close")}
-      </Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+<ShortcutsDialog bind:open={shortcutsOpen} />

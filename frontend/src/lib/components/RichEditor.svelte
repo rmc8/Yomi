@@ -7,131 +7,28 @@
   import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
   import { TaskItem, TaskList } from "@tiptap/extension-list";
   import { Markdown } from "tiptap-markdown";
-  import { cn } from "#lib/utils";
   import { i18n } from "#lib/i18n.svelte";
-  import { Button } from "#lib/components/ui/button";
   import * as InputGroup from "#lib/components/ui/input-group";
   import * as NativeSelect from "#lib/components/ui/native-select";
-  import Heading1Icon from "@lucide/svelte/icons/heading-1";
-  import Heading2Icon from "@lucide/svelte/icons/heading-2";
-  import Heading3Icon from "@lucide/svelte/icons/heading-3";
   import ImageIcon from "@lucide/svelte/icons/image";
-  import LinkIcon from "@lucide/svelte/icons/link";
-  import ListIcon from "@lucide/svelte/icons/list";
-  import ListOrderedIcon from "@lucide/svelte/icons/list-ordered";
-  import QuoteIcon from "@lucide/svelte/icons/quote";
-  import CodeIcon from "@lucide/svelte/icons/code";
-  import MinusIcon from "@lucide/svelte/icons/minus";
-  import TextIcon from "@lucide/svelte/icons/type";
-  import TableIcon from "@lucide/svelte/icons/table";
-  import ListChecksIcon from "@lucide/svelte/icons/list-checks";
-  import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
+  import RichEditorSlashMenu from "#lib/components/RichEditorSlashMenu.svelte";
+  import RichEditorTableToolbar from "#lib/components/RichEditorTableToolbar.svelte";
+  import {
+    CODE_LANGUAGES,
+    createSlashItems,
+    filterSlashItems,
+    getEditorMarkdown,
+    insertUrlPromptContent,
+    normalizeUrl,
+    type SlashItem,
+    type UrlPromptKind
+  } from "#lib/rich-editor";
 
   interface Props {
     value: string;
     onChange: (next: string) => void;
     onUploadImage?: (file: File) => Promise<string>;
   }
-
-  interface SlashItem {
-    id: string;
-    keywords: string[];
-    icon: typeof TextIcon;
-    action: (editor: Editor) => void;
-  }
-
-  const SLASH_ITEMS: SlashItem[] = [
-    {
-      id: "paragraph",
-      keywords: ["p", "text", "paragraph", "テキスト"],
-      icon: TextIcon,
-      action: (ed) => ed.chain().focus().setParagraph().run()
-    },
-    {
-      id: "h1",
-      keywords: ["h1", "heading", "title", "見出し"],
-      icon: Heading1Icon,
-      action: (ed) => ed.chain().focus().toggleHeading({ level: 1 }).run()
-    },
-    {
-      id: "h2",
-      keywords: ["h2", "heading", "見出し"],
-      icon: Heading2Icon,
-      action: (ed) => ed.chain().focus().toggleHeading({ level: 2 }).run()
-    },
-    {
-      id: "h3",
-      keywords: ["h3", "heading", "見出し"],
-      icon: Heading3Icon,
-      action: (ed) => ed.chain().focus().toggleHeading({ level: 3 }).run()
-    },
-    {
-      id: "bulletList",
-      keywords: ["ul", "list", "bullet", "リスト", "箇条書き"],
-      icon: ListIcon,
-      action: (ed) => ed.chain().focus().toggleBulletList().run()
-    },
-    {
-      id: "orderedList",
-      keywords: ["ol", "list", "number", "番号"],
-      icon: ListOrderedIcon,
-      action: (ed) => ed.chain().focus().toggleOrderedList().run()
-    },
-    {
-      id: "blockquote",
-      keywords: ["quote", "blockquote", "引用"],
-      icon: QuoteIcon,
-      action: (ed) => ed.chain().focus().toggleBlockquote().run()
-    },
-    {
-      id: "codeBlock",
-      keywords: ["code", "pre", "コード"],
-      icon: CodeIcon,
-      action: (ed) => ed.chain().focus().toggleCodeBlock().run()
-    },
-    {
-      id: "image",
-      keywords: ["image", "img", "photo", "画像"],
-      icon: ImageIcon,
-      action: () => {
-        void openUrlPrompt("image");
-      }
-    },
-    {
-      id: "link",
-      keywords: ["link", "url", "card", "リンク"],
-      icon: LinkIcon,
-      action: () => {
-        void openUrlPrompt("link");
-      }
-    },
-    {
-      id: "taskList",
-      keywords: ["task", "todo", "checkbox", "チェック", "タスク"],
-      icon: ListChecksIcon,
-      action: (ed) => ed.chain().focus().toggleTaskList().run()
-    },
-    {
-      id: "table",
-      keywords: ["table", "grid", "表"],
-      icon: TableIcon,
-      action: (ed) => ed.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
-    },
-    {
-      id: "linkCard",
-      keywords: ["card", "ogp", "preview", "リンクカード"],
-      icon: ExternalLinkIcon,
-      action: () => {
-        void openUrlPrompt("card");
-      }
-    },
-    {
-      id: "divider",
-      keywords: ["hr", "divider", "line", "区切り"],
-      icon: MinusIcon,
-      action: (ed) => ed.chain().focus().setHorizontalRule().run()
-    }
-  ];
 
   let { value, onChange, onUploadImage }: Props = $props();
 
@@ -199,32 +96,13 @@
   let slashAbove = $state(false);
 
   // Inline URL entry for image / link / link-card slash commands
-  type UrlPromptKind = "image" | "link" | "card";
   let toolbarTick = $state(0);
   let urlPrompt = $state<{ kind: UrlPromptKind; value: string } | null>(null);
   let urlInput = $state<HTMLInputElement | null>(null);
   let urlForm = $state<HTMLFormElement | null>(null);
+  const SLASH_ITEMS = createSlashItems((kind) => void openUrlPrompt(kind));
 
-  const filteredItems = $derived.by(() => {
-    const q = slashQuery.trim().toLowerCase();
-    if (!q) return SLASH_ITEMS;
-    return SLASH_ITEMS.filter((item) => {
-      const label = i18n.t(`block.${item.id}.label`).toLowerCase();
-      const description = i18n.t(`block.${item.id}.description`).toLowerCase();
-      return (
-        label.includes(q) ||
-        description.includes(q) ||
-        item.keywords.some((k) => k.toLowerCase().includes(q))
-      );
-    });
-  });
-
-  function getMarkdown(instance: Editor): string {
-    const storage = instance.storage as unknown as {
-      markdown?: { getMarkdown?: () => string };
-    };
-    return storage.markdown?.getMarkdown?.() ?? "";
-  }
+  const filteredItems = $derived(filterSlashItems(SLASH_ITEMS, slashQuery));
 
   function closeSlash() {
     slashOpen = false;
@@ -248,15 +126,6 @@
     editor?.commands.focus();
   }
 
-  function normalizeUrl(raw: string, allowMailto: boolean): string | null {
-    const value = raw.trim();
-    if (!value) return null;
-    if (/^https?:\/\//i.test(value)) return value;
-    if (allowMailto && /^mailto:/i.test(value)) return value;
-    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) return null;
-    return `https://${value}`;
-  }
-
   function submitUrlPrompt(event: SubmitEvent) {
     event.preventDefault();
     if (!editor || !urlPrompt) return;
@@ -264,22 +133,7 @@
     if (!url) return;
     const kind = urlPrompt.kind;
     urlPrompt = null;
-    if (kind === "image") {
-      editor.chain().focus().setImage({ src: url }).run();
-    } else if (kind === "card") {
-      const html = `<div class="yomi-og-card" data-url="${url.replace(/"/g, "&quot;")}"><a href="${url.replace(/"/g, "&quot;")}" target="_blank" rel="noopener">${url}</a></div>`;
-      editor.chain().focus().insertContent(html).run();
-    } else {
-      editor
-        .chain()
-        .focus()
-        .insertContent({
-          type: "text",
-          text: url,
-          marks: [{ type: "link", attrs: { href: url } }]
-        })
-        .run();
-    }
+    insertUrlPromptContent(editor, kind, url);
   }
 
   function scrollSlashItemIntoView() {
@@ -401,7 +255,7 @@
         }
       },
       onUpdate: ({ editor: instance }) => {
-        const md = getMarkdown(instance);
+        const md = getEditorMarkdown(instance);
         lastEmitted = md;
         onChange(md);
         updateSlashMenu(instance);
@@ -435,13 +289,6 @@
     if (!editor) return;
     command(editor);
   }
-
-  const CODE_LANGUAGES = [
-    "", "bash", "c", "cpp", "csharp", "css", "diff", "dockerfile", "go", "graphql",
-    "html", "java", "javascript", "json", "kotlin", "markdown", "nginx", "php",
-    "plaintext", "python", "ruby", "rust", "scss", "shell", "sql", "svelte",
-    "swift", "toml", "typescript", "xml", "yaml"
-  ];
 
   function currentCodeLanguage(): string {
     void toolbarTick;
@@ -493,15 +340,7 @@
   {/if}
 
   {#if isActive("table")}
-    <div class="mb-2 flex flex-wrap items-center gap-0.5 rounded-md border border-border bg-muted/40 p-1">
-      <Button type="button" variant="ghost" size="sm" class="h-6 px-1.5 text-[11px]" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().addColumnBefore().run()); }}>{i18n.t("table.addColumnBefore")}</Button>
-      <Button type="button" variant="ghost" size="sm" class="h-6 px-1.5 text-[11px]" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().addColumnAfter().run()); }}>{i18n.t("table.addColumnAfter")}</Button>
-      <Button type="button" variant="ghost" size="sm" class="h-6 px-1.5 text-[11px]" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().deleteColumn().run()); }}>{i18n.t("table.deleteColumn")}</Button>
-      <Button type="button" variant="ghost" size="sm" class="h-6 px-1.5 text-[11px]" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().addRowBefore().run()); }}>{i18n.t("table.addRowBefore")}</Button>
-      <Button type="button" variant="ghost" size="sm" class="h-6 px-1.5 text-[11px]" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().addRowAfter().run()); }}>{i18n.t("table.addRowAfter")}</Button>
-      <Button type="button" variant="ghost" size="sm" class="h-6 px-1.5 text-[11px]" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().deleteRow().run()); }}>{i18n.t("table.deleteRow")}</Button>
-      <Button type="button" variant="ghost" size="sm" class="h-6 px-1.5 text-[11px] text-destructive" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().deleteTable().run()); }}>{i18n.t("table.delete")}</Button>
-    </div>
+    <RichEditorTableToolbar onRun={run} />
   {/if}
 
   {#if !value.trim()}
@@ -586,36 +425,13 @@
   {/if}
 
   {#if slashOpen && filteredItems.length > 0}
-    <div
-      class="absolute z-50 max-h-72 w-64 overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-      style="top: {slashPos.top}px; left: {slashPos.left}px;{slashAbove ? ' transform: translateY(-100%);' : ''}"
-      role="listbox"
-      aria-label={i18n.t("editor.insertBlock")}
-    >
-      {#each filteredItems as item, idx (item.id)}
-        <button
-          id={`slash-item-${item.id}`}
-          type="button"
-          role="option"
-          aria-selected={idx === slashIndex}
-          class={cn(
-            "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors",
-            idx === slashIndex ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"
-          )}
-          onmousedown={(e) => {
-            e.preventDefault();
-            applySlashItem(item);
-          }}
-        >
-          <div class="flex size-7 shrink-0 items-center justify-center rounded border border-border bg-background">
-            <item.icon class="size-3.5 text-muted-foreground" />
-          </div>
-          <div class="flex min-w-0 flex-col">
-            <span class="truncate text-xs font-medium">{i18n.t(`block.${item.id}.label`)}</span>
-            <span class="truncate text-[11px] text-muted-foreground">{i18n.t(`block.${item.id}.description`)}</span>
-          </div>
-        </button>
-      {/each}
-    </div>
+    <RichEditorSlashMenu
+      items={filteredItems}
+      index={slashIndex}
+      top={slashPos.top}
+      left={slashPos.left}
+      above={slashAbove}
+      onSelect={applySlashItem}
+    />
   {/if}
 </div>
