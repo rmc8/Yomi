@@ -21,9 +21,11 @@ export interface DocumentRecord {
 
 export interface DocumentFilter {
   scope?: "following" | "discover" | "all";
+  author_did?: string;
   only_unread?: boolean;
   only_bookmarked?: boolean;
   lang?: string;
+  include_future?: boolean;
   limit?: number;
   offset?: number;
 }

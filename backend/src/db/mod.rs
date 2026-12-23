@@ -68,6 +68,7 @@ pub struct DocumentRecord {
 #[derive(Debug, Default, Clone, Deserialize)]
 pub struct DocumentFilter {
     pub scope: Option<String>,
+    pub author_did: Option<String>,
     pub only_unread: Option<bool>,
     pub only_bookmarked: Option<bool>,
     pub lang: Option<String>,
@@ -240,6 +241,12 @@ impl Database {
         if !filter.include_future.unwrap_or(false) {
             sql.push_str(" AND published_at <= ?");
             params_vec.push(Box::new(Utc::now().to_rfc3339()));
+        }
+        if let Some(ref author_did) = filter.author_did {
+            if !author_did.trim().is_empty() {
+                sql.push_str(" AND author_did = ?");
+                params_vec.push(Box::new(author_did.trim().to_string()));
+            }
         }
         if let Some(ref lang) = filter.lang {
             if !lang.trim().is_empty() {

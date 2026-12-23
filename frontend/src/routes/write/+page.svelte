@@ -24,6 +24,7 @@
     listDrafts,
     publishDocument,
     saveDraft,
+    syncActor,
     updateDocument
   } from "$lib/api";
   import type { AccountSummary, DocumentRecord, DraftRecord } from "$lib/types";
@@ -61,14 +62,21 @@
     }
   }
 
-  async function refreshPublished() {
+  async function refreshPublished(syncRemote = false) {
     if (activeAccountDid === "local") {
       publishedDocs = [];
       return;
     }
     try {
-      const all = await listDocuments({ scope: "all", limit: 200 });
-      publishedDocs = all.filter((d) => d.author_did === activeAccountDid);
+      if (syncRemote) {
+        await syncActor(activeAccountDid);
+      }
+      publishedDocs = await listDocuments({
+        scope: "all",
+        author_did: activeAccountDid,
+        include_future: true,
+        limit: 200
+      });
     } catch (err) {
       statusMessage = formatError(err);
     }
@@ -106,7 +114,16 @@
       selectedId = null;
       editingRemoteUri = full.uri;
       title = full.title;
-      slug = "";
+      if (full.canonical_url) {
+        try {
+          const path = new URL(full.canonical_url).pathname;
+          slug = path.split("/").filter(Boolean).at(-1) ?? "";
+        } catch {
+          slug = "";
+        }
+      } else {
+        slug = "";
+      }
       body = full.text_content ?? "";
       try {
         const parsed = full.tags_json ? JSON.parse(full.tags_json) : [];
@@ -224,7 +241,7 @@
     } catch {
       accounts = [];
     }
-    await Promise.all([refreshDrafts(), refreshPublished()]);
+    await Promise.all([refreshDrafts(), refreshPublished(true)]);
   });
 </script>
 
@@ -279,7 +296,7 @@
         <Tabs.Root
           bind:value={sidebarTab}
           onValueChange={(v) => {
-            if (v === "published") void refreshPublished();
+            if (v === "published") void refreshPublished(true);
           }}
         >
           <Tabs.List class="grid w-full grid-cols-2">
