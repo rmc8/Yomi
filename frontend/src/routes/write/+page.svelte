@@ -3,6 +3,7 @@
   import { renderMarkdown } from "#lib/markdown";
   import { i18n } from "#lib/i18n.svelte";
   import { cn } from "#lib/utils";
+  import { isStandardPublication, publicationLabel } from "#lib/publication";
   import { Button } from "#lib/components/ui/button";
   import { Input } from "#lib/components/ui/input";
   import { Separator } from "#lib/components/ui/separator";
@@ -97,12 +98,13 @@
       : publishedDocs.filter((d) => d.site_ref === selectedPublicationUri)
   );
 
-  const selectedPublicationLabel = $derived(
-    selectedPublicationUri === "all"
-      ? i18n.t("write.allPublications")
-      : (publications.find((p) => p.uri === selectedPublicationUri)?.name ??
-          i18n.t("write.publication"))
-  );
+  const targetPublications = $derived(publications.filter(isStandardPublication));
+
+  const selectedPublicationLabel = $derived.by(() => {
+    if (selectedPublicationUri === "all") return i18n.t("write.allPublications");
+    const pub = targetPublications.find((p) => p.uri === selectedPublicationUri);
+    return pub ? publicationLabel(pub) : i18n.t("write.publication");
+  });
 
   const previewHtml = $derived(renderMarkdown(body));
 
@@ -111,10 +113,11 @@
     Array.from(new Set([...tags, tagInput.trim()].map((t) => t.trim()).filter(Boolean)))
   );
   const isReadOnly = $derived(readOnlyReason !== null);
-  const publishPublicationLabel = $derived(
-    publications.find((p) => p.uri === publishPublicationUri)?.name ??
-      (publishPublicationUri ? i18n.t("write.publication") : i18n.t("write.selectPublication"))
-  );
+  const publishPublicationLabel = $derived.by(() => {
+    const pub = targetPublications.find((p) => p.uri === publishPublicationUri);
+    if (pub) return publicationLabel(pub);
+    return publishPublicationUri ? i18n.t("write.publication") : i18n.t("write.selectPublication");
+  });
   const displayedCoverUrl = $derived(
     coverPreviewUrl ?? (coverRemoving ? null : coverImageUrl)
   );
@@ -159,8 +162,9 @@
 
   async function loadPublishedCache() {
     publications = await listPublications(activeAccountDid);
-    if (!publishPublicationUri && publications.length > 0) {
-      publishPublicationUri = publications[0]?.uri ?? "";
+    const targets = publications.filter(isStandardPublication);
+    if (!targets.some((p) => p.uri === publishPublicationUri)) {
+      publishPublicationUri = targets[0]?.uri ?? "";
     }
     publishedDocs = await listDocuments({
       scope: "all",
@@ -642,7 +646,7 @@
             </Tabs.Trigger>
           </Tabs.List>
         </Tabs.Root>
-        {#if sidebarTab === "published" && publications.length > 0}
+        {#if sidebarTab === "published" && targetPublications.length > 0}
           <div class="mt-2">
             <Select.Root type="single" bind:value={selectedPublicationUri}>
               <Select.Trigger
@@ -657,9 +661,9 @@
                   <Select.Item value="all" label={i18n.t("write.allPublications")}>
                     {i18n.t("write.allPublications")}
                   </Select.Item>
-                  {#each publications as pub (pub.uri)}
-                    <Select.Item value={pub.uri} label={pub.name}>
-                      {pub.name}
+                  {#each targetPublications as pub (pub.uri)}
+                    <Select.Item value={pub.uri} label={publicationLabel(pub)}>
+                      {publicationLabel(pub)}
                     </Select.Item>
                   {/each}
                 </Select.Group>
@@ -765,8 +769,10 @@
               </Select.Trigger>
               <Select.Content>
                 <Select.Group>
-                  {#each publications as pub (pub.uri)}
-                    <Select.Item value={pub.uri} label={pub.name}>{pub.name}</Select.Item>
+                  {#each targetPublications as pub (pub.uri)}
+                    <Select.Item value={pub.uri} label={publicationLabel(pub)}>
+                      {publicationLabel(pub)}
+                    </Select.Item>
                   {/each}
                 </Select.Group>
               </Select.Content>
