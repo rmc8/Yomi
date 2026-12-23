@@ -794,7 +794,27 @@ pub async fn documents_publish(
     input: crate::auth::PublishDocumentInput,
 ) -> Result<crate::auth::PublishDocumentResult, AppError> {
     let auth = load_auth_client(&app, db.inner(), http.inner()).await?;
-    crate::auth::publish_document(&auth, &input).await
+    let mut result = crate::auth::publish_document(&auth, &input).await?;
+    if input.mirror_mochott {
+        let created_at = input
+            .scheduled_at
+            .as_deref()
+            .and_then(|s| crate::auth::normalize_public_timestamp(s).ok().flatten())
+            .unwrap_or_else(|| {
+                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            });
+        if let Ok(Some(mirror)) =
+            crate::auth::publish_mochott_mirror(&auth, &input, &created_at).await
+        {
+            db.set_setting(&mochott_mirror_key(&result.uri), &mirror.uri)?;
+            result.mochott_uri = Some(mirror.uri);
+        }
+    }
+    Ok(result)
+}
+
+fn mochott_mirror_key(document_uri: &str) -> String {
+    format!("mochott_mirror:{document_uri}")
 }
 
 /// Uploads a cover image blob and returns the blob reference JSON for `coverImage`.
@@ -849,7 +869,55 @@ pub async fn documents_update(
     input: crate::auth::PublishDocumentInput,
 ) -> Result<crate::auth::PublishDocumentResult, AppError> {
     let auth = load_auth_client(&app, db.inner(), http.inner()).await?;
-    crate::auth::update_document(&auth, &uri, &input).await
+    let mut result = crate::auth::update_document(&auth, &uri, &input).await?;
+    let key = mochott_mirror_key(&uri);
+    let existing_mirror = db.get_setting(&key)?;
+    if input.mirror_mochott {
+        match existing_mirror.as_deref() {
+            Some(mirror_uri) => {
+                if let Ok(mirror) =
+                    crate::auth::update_mochott_mirror(&auth, mirror_uri, &input).await
+                {
+                    result.mochott_uri = Some(mirror.uri);
+                }
+            }
+            None => {
+                let created_at = input
+                    .scheduled_at
+                    .as_deref()
+                    .and_then(|s| crate::auth::normalize_public_timestamp(s).ok().flatten())
+                    .unwrap_or_else(|| {
+                        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                    });
+                if let Ok(Some(mirror)) =
+                    crate::auth::publish_mochott_mirror(&auth, &input, &created_at).await
+                {
+                    db.set_setting(&key, &mirror.uri)?;
+                    result.mochott_uri = Some(mirror.uri);
+                }
+            }
+        }
+    } else if let Some(mirror_uri) = existing_mirror.as_deref() {
+        if crate::auth::delete_mochott_mirror(&auth, mirror_uri).await.is_ok() {
+            db.set_setting(&key, "")?;
+        }
+    }
+    Ok(result)
+}
+
+/// Returns the `site.mochott.article` mirror URI for a document, if one exists.
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn mochott_mirror_get(
+    db: State<'_, Database>,
+    uri: String,
+) -> Result<Option<String>, AppError> {
+    Ok(db
+        .get_setting(&mochott_mirror_key(&uri))?
+        .filter(|s| !s.is_empty()))
 }
 
 /// Lists cached `site.standard.publication` records for an author DID.
@@ -1070,7 +1138,13 @@ pub async fn documents_delete_remote(
     uri: String,
 ) -> Result<(), AppError> {
     let auth = load_auth_client(&app, db.inner(), http.inner()).await?;
-    crate::auth::delete_document(&auth, &uri).await
+    crate::auth::delete_document(&auth, &uri).await?;
+    let key = mochott_mirror_key(&uri);
+    if let Some(mirror_uri) = db.get_setting(&key)?.filter(|s| !s.is_empty()) {
+        let _ = crate::auth::delete_mochott_mirror(&auth, &mirror_uri).await;
+        let _ = db.set_setting(&key, "");
+    }
+    Ok(())
 }
 
 /// Logs out an account and removes its metadata from SQLite.

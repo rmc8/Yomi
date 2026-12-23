@@ -190,11 +190,17 @@ export interface PublishDocumentInput {
   scheduled_at?: string | null;
   cover_image?: unknown | null;
   remove_cover_image?: boolean;
+  mirror_mochott?: boolean;
 }
 
 export interface PublishDocumentResult {
   uri: string;
   cid: string;
+  mochott_uri?: string | null;
+}
+
+export function getMochottMirror(uri: string): Promise<string | null> {
+  return invoke<string | null>("mochott_mirror_get", { uri });
 }
 
 export function publishDocument(input: PublishDocumentInput): Promise<PublishDocumentResult> {

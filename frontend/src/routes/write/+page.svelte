@@ -22,6 +22,7 @@
     deleteRemoteDocument,
     formatError,
     getDocument,
+    getMochottMirror,
     listAccounts,
     listDocuments,
     listDrafts,
@@ -52,6 +53,20 @@
   let coverPreviewUrl = $state<string | null>(null);
   let coverRemoving = $state(false);
   let uploadingCover = $state(false);
+  let mirrorMochott = $state<boolean>(readMirrorPref());
+  let mirrorMochottUri = $state<string | null>(null);
+
+  function readMirrorPref(): boolean {
+    if (typeof localStorage === "undefined") return false;
+    return localStorage.getItem("yomi-mirror-mochott") === "1";
+  }
+
+  function setMirrorPref(next: boolean) {
+    mirrorMochott = next;
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("yomi-mirror-mochott", next ? "1" : "0");
+    }
+  }
   let description = $state("");
   let scheduledAt = $state("");
   let readOnlyReason = $state<string | null>(null);
@@ -179,6 +194,7 @@
   function startNewDraft() {
     selectedId = null;
     editingRemoteUri = null;
+    mirrorMochottUri = null;
     coverImageUrl = null;
     resetCoverState();
     readOnlyReason = null;
@@ -236,6 +252,8 @@
       editingRemoteUri = full.uri;
       coverImageUrl = full.cover_image_url ?? null;
       resetCoverState();
+      mirrorMochottUri = await getMochottMirror(full.uri).catch(() => null);
+      if (mirrorMochottUri) setMirrorPref(true);
       readOnlyReason =
         full.content_type && full.content_type !== "at.markpub.markdown"
           ? i18n.t("write.unsupportedContent", { type: full.content_type })
@@ -466,15 +484,18 @@
         description: description.trim(),
         scheduled_at: scheduledAt ? new Date(scheduledAt).toISOString() : null,
         cover_image: coverBlob,
-        remove_cover_image: coverRemoving
+        remove_cover_image: coverRemoving,
+        mirror_mochott: mirrorMochott
       };
       if (editingRemoteUri) {
         const res = await updateDocument(editingRemoteUri, payload);
+        mirrorMochottUri = res.mochott_uri ?? mirrorMochottUri;
         setStatus(i18n.t("write.updatedRemote", { uri: res.uri }));
         await refreshPublished();
       } else {
         const res = await publishDocument(payload);
         editingRemoteUri = res.uri;
+        mirrorMochottUri = res.mochott_uri ?? null;
         setStatus(i18n.t("write.publishedRemote", { uri: res.uri }));
         await refreshPublished();
       }
@@ -717,6 +738,19 @@
               </Select.Group>
             </Select.Content>
           </Select.Root>
+          <label
+            class="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
+            title={i18n.t("write.mirrorMochottHint")}
+          >
+            <input
+              type="checkbox"
+              class="size-3.5 accent-primary"
+              disabled={isReadOnly}
+              checked={mirrorMochott}
+              onchange={(e) => setMirrorPref(e.currentTarget.checked)}
+            />
+            {i18n.t("write.mirrorMochott")}
+          </label>
           <Input
             placeholder={i18n.t("write.slug")}
             class="h-8 min-w-0 flex-1 text-xs"

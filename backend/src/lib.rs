@@ -87,6 +87,7 @@ pub fn run() {
             commands::draft_version_restore,
             commands::documents_publish,
             commands::documents_update,
+            commands::mochott_mirror_get,
             commands::documents_delete_remote,
             commands::documents_upload_cover,
             commands::documents_upload_image,
