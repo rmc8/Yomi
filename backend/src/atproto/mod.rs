@@ -117,7 +117,9 @@ pub async fn search_actors(
         return Ok(Vec::new());
     }
     let resp: SearchActorsResponse = client
-        .get(format!("{PUBLIC_API_BASE}/xrpc/app.bsky.actor.searchActors"))
+        .get(format!(
+            "{PUBLIC_API_BASE}/xrpc/app.bsky.actor.searchActors"
+        ))
         .query(&[("q", trimmed), ("limit", &limit.to_string())])
         .send()
         .await
@@ -368,9 +370,7 @@ pub async fn search_standard_reader_documents(
             .and_then(|u| u.host_str().map(str::to_string));
         let lang_source = description.as_deref().unwrap_or(&title);
         let lang = detect_lang(lang_source);
-        let tags_json = item
-            .tags
-            .and_then(|t| serde_json::to_string(&t).ok());
+        let tags_json = item.tags.and_then(|t| serde_json::to_string(&t).ok());
         let site_ref = item
             .publication_uri
             .or_else(|| item.canonical_url.clone())

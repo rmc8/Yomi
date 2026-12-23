@@ -21,7 +21,11 @@ pub fn repair_mojibake(text: &str) -> String {
     if !looks_mojibake {
         return text.to_string();
     }
-    let Some(bytes) = text.chars().map(char_to_cp1252_byte).collect::<Option<Vec<u8>>>() else {
+    let Some(bytes) = text
+        .chars()
+        .map(char_to_cp1252_byte)
+        .collect::<Option<Vec<u8>>>()
+    else {
         return text.to_string();
     };
     match std::str::from_utf8(&bytes) {
@@ -31,9 +35,8 @@ pub fn repair_mojibake(text: &str) -> String {
 }
 
 fn contains_japanese_kana(text: &str) -> bool {
-    text.chars().any(|ch| {
-        matches!(ch, '\u{3040}'..='\u{309F}' | '\u{30A0}'..='\u{30FF}')
-    })
+    text.chars()
+        .any(|ch| matches!(ch, '\u{3040}'..='\u{309F}' | '\u{30A0}'..='\u{30FF}'))
 }
 
 fn contains_hangul(text: &str) -> bool {
