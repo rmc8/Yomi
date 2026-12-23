@@ -8,6 +8,7 @@
   import { Separator } from "$lib/components/ui/separator";
   import * as Tabs from "$lib/components/ui/tabs";
   import MarkdownEditor from "$lib/components/MarkdownEditor.svelte";
+  import RichEditor from "$lib/components/RichEditor.svelte";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SaveIcon from "@lucide/svelte/icons/save";
@@ -30,7 +31,7 @@
   let slug = $state("");
   let tagsInput = $state("");
   let body = $state("");
-  let mode = $state<"edit" | "preview">("edit");
+  let mode = $state<"block" | "edit" | "preview">("block");
   let saving = $state(false);
   let publishing = $state(false);
   let statusMessage = $state<string | null>(null);
@@ -178,6 +179,7 @@
     <div class="flex items-center gap-3">
       <Tabs.Root bind:value={mode}>
         <Tabs.List>
+          <Tabs.Trigger value="block">ブロック</Tabs.Trigger>
           <Tabs.Trigger value="edit">Markdown</Tabs.Trigger>
           <Tabs.Trigger value="preview">プレビュー</Tabs.Trigger>
         </Tabs.List>
@@ -248,8 +250,8 @@
     <main class="flex min-w-0 flex-1 flex-col overflow-y-auto">
       <div class="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-10 py-8">
         <Input
-          placeholder="記事タイトル"
-          class="h-12 border-0 bg-transparent px-0 text-2xl font-medium shadow-none focus-visible:ring-0"
+          placeholder="記事タイトルを入力…"
+          class="h-auto border-0 bg-transparent px-0 py-1 text-4xl font-bold tracking-tight shadow-none placeholder:text-muted-foreground/50 focus-visible:ring-0 md:text-4xl"
           bind:value={title}
         />
 
@@ -281,6 +283,10 @@
         {#if mode === "edit"}
           <div class="min-h-[420px] flex-1">
             <MarkdownEditor bind:value={body} />
+          </div>
+        {:else if mode === "block"}
+          <div class="min-h-[420px] flex-1">
+            <RichEditor value={body} onChange={(next) => (body = next)} />
           </div>
         {:else}
           <div class="prose-yomi min-h-[420px] flex-1 py-2">
