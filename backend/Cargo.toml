@@ -30,6 +30,11 @@ ammonia = "4.2.6"
 encoding_rs = "0.8.44"
 tauri-plugin-opener = "2.7.3"
 keyring = "4.2.0"
+atrium-oauth = "0.3.0"
+atrium-api = "0.27.0"
+atrium-common = "0.1.4"
+atrium-xrpc-client = "0.5.15"
+atrium-identity = { version = "0.3.0", features = ["doh-handle-resolver"] }
 
 [lints.rust]
 unsafe_code = "forbid"

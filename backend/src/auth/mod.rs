@@ -1,3 +1,4 @@
+pub mod oauth;
 pub mod session_store;
 
 use serde::{Deserialize, Serialize};
