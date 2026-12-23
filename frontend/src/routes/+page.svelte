@@ -41,6 +41,7 @@
     setBookmark,
     setRead,
     setScrollPosition,
+    switchAccount,
     syncActor
   } from "$lib/api";
   import type {
@@ -425,6 +426,16 @@
       authStatus = `ログインに失敗しました: ${formatError(err)}`;
     } finally {
       loggingIn = false;
+    }
+  }
+
+  async function handleSwitchAccount(did: string) {
+    try {
+      await switchAccount(did);
+      authStatus = "アカウントを切り替えました";
+      await refreshAccounts();
+    } catch (err) {
+      authStatus = `切り替えに失敗しました: ${formatError(err)}`;
     }
   }
 
@@ -899,17 +910,34 @@
         {#each accounts as acc (acc.did)}
           <li class="flex items-center justify-between gap-3 px-3 py-2">
             <div class="min-w-0 flex-1">
-              <p class="truncate text-sm font-medium">@{acc.handle}</p>
+              <div class="flex items-center gap-2">
+                <p class="truncate text-sm font-medium">@{acc.handle}</p>
+                {#if acc.is_active}
+                  <Badge variant="secondary" class="px-1.5 py-0 text-[10px]">使用中</Badge>
+                {/if}
+              </div>
               <p class="truncate text-xs text-muted-foreground">{acc.did}</p>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onclick={() => void handleLogout(acc.did)}
-            >
-              ログアウト
-            </Button>
+            <div class="flex shrink-0 items-center gap-1.5">
+              {#if !acc.is_active}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onclick={() => void handleSwitchAccount(acc.did)}
+                >
+                  切替
+                </Button>
+              {/if}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onclick={() => void handleLogout(acc.did)}
+              >
+                ログアウト
+              </Button>
+            </div>
           </li>
         {/each}
       </ul>
@@ -923,7 +951,7 @@
       }}
     >
       <Input
-        placeholder="handle (例: k.rmc-8.com)"
+        placeholder="handle (例: example.bsky.social)"
         autocapitalize="none"
         autocorrect="off"
         autocomplete="off"
@@ -968,7 +996,7 @@
     >
       <div class="flex items-center gap-2">
         <Input
-          placeholder="例: k.rmc-8.com または名前で検索"
+          placeholder="例: example.bsky.social または名前で検索"
           autocapitalize="none"
           autocorrect="off"
           autocomplete="off"

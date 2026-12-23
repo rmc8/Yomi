@@ -75,6 +75,10 @@ export function listAccounts(): Promise<AccountSummary[]> {
   return invoke<AccountSummary[]>("accounts_list");
 }
 
+export function switchAccount(did: string): Promise<void> {
+  return invoke<void>("accounts_switch", { did });
+}
+
 export function logoutAccount(did: string): Promise<void> {
   return invoke<void>("auth_logout", { did });
 }

@@ -478,6 +478,26 @@ impl Database {
         mapped.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Marks the given account DID as active and deactivates others.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock, SQLite failure, or if the account does not exist.
+    pub fn switch_active_account(&self, did: &str) -> Result<(), AppError> {
+        let mut conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let tx = conn.transaction()?;
+        tx.execute("UPDATE accounts SET is_active = 0", [])?;
+        let changed = tx.execute(
+            "UPDATE accounts SET is_active = 1 WHERE did = ?1",
+            params![did],
+        )?;
+        if changed == 0 {
+            return Err(AppError::NotFound(did.to_string()));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Removes an account metadata row from SQLite.
     ///
     /// # Errors

@@ -50,6 +50,7 @@ pub fn run() {
             commands::discover_search,
             commands::auth_login_app_password,
             commands::accounts_list,
+            commands::accounts_switch,
             commands::auth_logout,
         ])
         .run(tauri::generate_context!())

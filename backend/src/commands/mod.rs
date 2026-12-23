@@ -241,6 +241,16 @@ pub fn accounts_list(
     db.list_accounts()
 }
 
+/// Switches the active account to the given DID.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if the account does not exist, or [`AppError`] on DB failure.
+#[tauri::command]
+pub fn accounts_switch(db: State<'_, Database>, did: String) -> Result<(), AppError> {
+    db.switch_active_account(&did)
+}
+
 /// Logs out an account and removes its metadata from SQLite.
 ///
 /// # Errors
