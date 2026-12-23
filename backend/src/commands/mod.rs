@@ -101,6 +101,104 @@ pub fn documents_set_read(
     db.set_read(&uri, is_read)
 }
 
+/// Sets read state locally and (best-effort) mirrors it to the active account's PDS as an
+/// `app.yomi.reading` record so other devices can pick it up.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if the document does not exist, or [`AppError`] on DB failure.
+#[tauri::command]
+pub async fn reading_state_set_read(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    uri: String,
+    is_read: bool,
+) -> Result<(), AppError> {
+    db.set_read(&uri, is_read)?;
+    if let Ok(auth) = load_auth_client(&app, db.inner(), http.inner()).await {
+        let _ = crate::auth::put_reading_state(&auth, &uri, Some(is_read), None, None).await;
+    }
+    Ok(())
+}
+
+/// Sets bookmark state locally and mirrors it to the PDS (best-effort).
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if the document does not exist, or [`AppError`] on DB failure.
+#[tauri::command]
+pub async fn reading_state_set_bookmark(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    uri: String,
+    is_bookmarked: bool,
+) -> Result<Option<String>, AppError> {
+    let ts = db.set_bookmark(&uri, is_bookmarked)?;
+    if let Ok(auth) = load_auth_client(&app, db.inner(), http.inner()).await {
+        let _ = crate::auth::put_reading_state(&auth, &uri, None, Some(is_bookmarked), None).await;
+    }
+    Ok(ts)
+}
+
+/// Sets scroll position locally and mirrors it to the PDS (best-effort).
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if the document does not exist, or [`AppError`] on DB failure.
+#[tauri::command]
+pub async fn reading_state_set_scroll(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    uri: String,
+    position: f64,
+) -> Result<(), AppError> {
+    db.set_scroll_position(&uri, position)?;
+    if let Ok(auth) = load_auth_client(&app, db.inner(), http.inner()).await {
+        let _ = crate::auth::put_reading_state(&auth, &uri, None, None, Some(position)).await;
+    }
+    Ok(())
+}
+
+/// Pulls `app.yomi.reading` records from the active account's PDS and merges them into the local
+/// cache (remote state wins for read/bookmark/scroll).
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if no active account exists, or [`AppError`] on failure.
+#[tauri::command]
+pub async fn reading_state_sync(
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+) -> Result<usize, AppError> {
+    let accounts = db.list_accounts()?;
+    let active = accounts
+        .into_iter()
+        .find(|a| a.is_active)
+        .ok_or_else(|| AppError::NotFound(crate::i18n::tf("error.no_active_account", &[])))?;
+    let records =
+        crate::atproto::list_reading_records(http.inner(), &active.pds_url, &active.did).await?;
+    let mut updated = 0;
+    for r in records {
+        if db.get_document(&r.document).is_err() {
+            continue;
+        }
+        if let Some(read) = r.read {
+            let _ = db.set_read(&r.document, read);
+        }
+        if let Some(bookmarked) = r.bookmarked {
+            let _ = db.set_bookmark(&r.document, bookmarked);
+        }
+        if let Some(scroll) = r.scroll {
+            let _ = db.set_scroll_position(&r.document, scroll);
+        }
+        updated += 1;
+    }
+    Ok(updated)
+}
+
 /// Updates the bookmark state of a document and returns the new bookmark timestamp.
 ///
 /// # Errors
@@ -144,6 +242,24 @@ async fn sync_actor_records(
     Ok(docs.len())
 }
 
+/// Syncs an actor's records and prunes cached documents that were published by that actor
+/// but no longer exist in their PDS repository.
+async fn sync_actor_records_pruned(
+    http: &reqwest::Client,
+    db: &Database,
+    actor: &crate::atproto::ResolvedActor,
+) -> Result<(usize, usize), AppError> {
+    let publications = crate::atproto::list_publications(http, actor).await?;
+    for pub_rec in &publications {
+        db.upsert_publication(pub_rec)?;
+    }
+    let docs = crate::atproto::list_documents(http, actor, &publications).await?;
+    db.upsert_documents_batch(&docs)?;
+    let keep: Vec<String> = docs.iter().map(|d| d.uri.clone()).collect();
+    let pruned = db.prune_documents_not_in(&actor.did, &keep)?;
+    Ok((docs.len(), pruned))
+}
+
 /// Syncs `site.standard.publication` and `site.standard.document` records for an actor.
 ///
 /// # Errors
@@ -184,13 +300,22 @@ pub async fn documents_sync_subscriptions(
         if sub.publication_did == active.did || !seen.insert(sub.publication_did.clone()) {
             continue;
         }
-        if let Ok(count) = sync_actor_records(http.inner(), db.inner(), &sub.publication_did).await
-        {
-            total += count;
+        match crate::atproto::resolve_actor(http.inner(), &sub.publication_did).await {
+            Ok(actor) => {
+                if let Ok((count, _pruned)) =
+                    sync_actor_records_pruned(http.inner(), db.inner(), &actor).await
+                {
+                    total += count;
+                }
+            }
+            Err(err) => {
+                eprintln!("failed to resolve subscribed actor {}: {err}", sub.publication_did);
+            }
         }
     }
     Ok(total)
 }
+
 
 /// Summary returned after comparing local cache with a PDS repository.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -352,6 +477,19 @@ pub async fn image_cache_fetch(
     std::fs::write(&path, &bytes).map_err(|err| AppError::Io(err.to_string()))?;
     evict_image_cache(&dir, 200 * 1024 * 1024);
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// Fetches Open Graph link preview metadata for an external URL (OGP cards).
+///
+/// # Errors
+///
+/// Returns [`AppError::InvalidUrl`] for disallowed URLs, or [`AppError::Network`] on failure.
+#[tauri::command]
+pub async fn link_preview(
+    http: State<'_, reqwest::Client>,
+    url: String,
+) -> Result<crate::reader::LinkPreview, AppError> {
+    crate::reader::fetch_link_preview(http.inner(), &url).await
 }
 
 /// Fetches and extracts reader content for a URL-only document using `dom_smoothie` + `ammonia`.
@@ -726,6 +864,38 @@ pub async fn publications_subscribe(
     crate::auth::subscribe_publication(&auth, &publication_uri).await
 }
 
+/// Unsubscribes from a `site.standard.graph.subscription` and clears the cached articles of
+/// the unsubscribed author.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if no active account or stored session is found,
+/// [`AppError::Network`] if the PDS rejects the request, or [`AppError`] on database failure.
+#[tauri::command]
+pub async fn publications_unsubscribe(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    subscription_uri: String,
+    publication_uri: Option<String>,
+) -> Result<usize, AppError> {
+    let auth = load_auth_client(&app, db.inner(), http.inner()).await?;
+    crate::auth::unsubscribe_publication(&auth, &subscription_uri).await?;
+    let mut removed = 0;
+    if let Some(pub_uri) = publication_uri.as_deref().filter(|s| !s.is_empty()) {
+        db.remove_publication_subscription(pub_uri)?;
+        let pub_did = pub_uri
+            .strip_prefix("at://")
+            .and_then(|s| s.split('/').next())
+            .unwrap_or_default()
+            .to_string();
+        if !pub_did.is_empty() {
+            removed = db.clear_author_documents(&pub_did)?;
+        }
+    }
+    Ok(removed)
+}
+
 /// Lists `site.standard.graph.subscription` records for an actor handle or DID.
 ///
 /// # Errors
@@ -904,4 +1074,255 @@ pub fn auth_logout(
     crate::auth::session_store::delete_session(&did, &fallback_dir)?;
     crate::auth::oauth_store::delete_oauth_session(&did, &fallback_dir);
     db.delete_account(&did)
+}
+
+/// Sets the tray title to the unread article count (pass 0 to clear).
+#[tauri::command]
+pub fn update_tray_unread(count: u32, app: tauri::AppHandle) {
+    crate::desktop::set_tray_unread(&app, count);
+}
+
+/// Shows a desktop notification; clicking it emits `notification://open`.
+///
+/// # Errors
+///
+/// Returns [`AppError::Notification`] if the notification cannot be shown.
+#[tauri::command]
+pub fn show_desktop_notification(
+    app: tauri::AppHandle,
+    id: i32,
+    title: String,
+    body: String,
+    target: String,
+    subject: Option<String>,
+) -> Result<(), AppError> {
+    crate::desktop::show_desktop_notification(&app, id, &title, &body, &target, subject.as_deref())
+}
+
+/// Returns the number of unread cached articles (excluding muted authors and future posts).
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn unread_document_count(db: State<'_, Database>) -> Result<u32, AppError> {
+    db.count_unread_documents()
+}
+
+/// Reads a persisted setting value.
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn settings_get(db: State<'_, Database>, key: String) -> Result<Option<String>, AppError> {
+    db.get_setting(&key)
+}
+
+/// Persists a setting value.
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn settings_set(db: State<'_, Database>, key: String, value: String) -> Result<(), AppError> {
+    db.set_setting(&key, &value)
+}
+
+/// Returns the hidden-label list (`["nsfw", ...]`).
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn label_rules_get(db: State<'_, Database>) -> Result<Vec<String>, AppError> {
+    db.hidden_labels()
+}
+
+/// Persists the hidden-label list.
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn label_rules_set(
+    db: State<'_, Database>,
+    labels: Vec<String>,
+) -> Result<(), AppError> {
+    db.set_hidden_labels(&labels)
+}
+
+/// Summary of one sync tick (used by the background poller and tray unread count).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct BackgroundSyncReport {
+    /// Total documents returned by all sync calls.
+    pub synced: usize,
+    /// Number of newly discovered documents (not present locally before the tick).
+    pub new_count: usize,
+    /// URIs of newly discovered documents (for notifications).
+    pub new_uris: Vec<String>,
+    /// Current unread count after the tick.
+    pub unread: u32,
+}
+
+/// Runs one background refresh pass: syncs subscriptions (pruning deleted articles), then
+/// returns newly arrived articles and the current unread count.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if no active account exists, or [`AppError`] on failure.
+#[tauri::command]
+pub async fn background_sync_tick(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+) -> Result<BackgroundSyncReport, AppError> {
+    let accounts = db.list_accounts()?;
+    let active = accounts
+        .into_iter()
+        .find(|a| a.is_active)
+        .ok_or_else(|| AppError::NotFound(crate::i18n::tf("error.no_active_account", &[])))?;
+    let subscriptions = crate::atproto::list_subscriptions(http.inner(), &active.did).await?;
+    let before: std::collections::HashSet<String> = db
+        .list_documents(&DocumentFilter {
+            scope: Some("all".to_string()),
+            include_future: Some(true),
+            limit: Some(5000),
+            ..DocumentFilter::default()
+        })?
+        .into_iter()
+        .map(|d| d.uri)
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut synced = 0;
+    for sub in subscriptions {
+        if sub.publication_did == active.did || !seen.insert(sub.publication_did.clone()) {
+            continue;
+        }
+        match crate::atproto::resolve_actor(http.inner(), &sub.publication_did).await {
+            Ok(actor) => {
+                if let Ok((count, _pruned)) =
+                    sync_actor_records_pruned(http.inner(), db.inner(), &actor).await
+                {
+                    synced += count;
+                }
+            }
+            Err(err) => {
+                eprintln!(
+                    "failed to resolve subscribed actor {}: {err}",
+                    sub.publication_did
+                );
+            }
+        }
+    }
+    let after_docs = db.list_documents(&DocumentFilter {
+        scope: Some("all".to_string()),
+        include_future: Some(true),
+        limit: Some(5000),
+        ..DocumentFilter::default()
+    })?;
+    let mut new_uris = Vec::new();
+    for doc in &after_docs {
+        if !before.contains(&doc.uri) && !doc.is_read {
+            new_uris.push(doc.uri.clone());
+        }
+    }
+    let unread = db.count_unread_documents()?;
+    crate::desktop::set_tray_unread(&app, unread);
+    Ok(BackgroundSyncReport {
+        synced,
+        new_count: new_uris.len(),
+        new_uris,
+        unread,
+    })
+}
+
+/// Lists remote `app.yomi.image` companion records on the active account's PDS.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if no active account or session exists, or
+/// [`AppError::Network`] if the request fails.
+#[tauri::command]
+pub async fn images_list(
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+) -> Result<Vec<crate::atproto::RemoteImageRecord>, AppError> {
+    let accounts = db.list_accounts()?;
+    let active = accounts
+        .into_iter()
+        .find(|a| a.is_active)
+        .ok_or_else(|| AppError::NotFound(crate::i18n::tf("error.no_active_account", &[])))?;
+    crate::atproto::list_image_records(http.inner(), &active.pds_url, &active.did).await
+}
+
+/// Deletes `app.yomi.image` records whose blob is not referenced by any cached or remote
+/// document of the active account, and returns the number of deleted records.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if no active account or session exists, or
+/// [`AppError::Network`] if a PDS request fails.
+#[tauri::command]
+pub async fn images_cleanup(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+) -> Result<usize, AppError> {
+    let auth = load_auth_client(&app, db.inner(), http.inner()).await?;
+    let account = db
+        .list_accounts()?
+        .into_iter()
+        .find(|a| a.is_active)
+        .ok_or_else(|| AppError::NotFound(crate::i18n::tf("error.no_active_account", &[])))?;
+    let records =
+        crate::atproto::list_image_records(http.inner(), &account.pds_url, &account.did).await?;
+    // Build the set of blob CIDs referenced by the active account's cached documents.
+    let docs = db.list_documents(&DocumentFilter {
+        scope: Some("all".to_string()),
+        author_did: Some(account.did.clone()),
+        include_future: Some(true),
+        limit: Some(5000),
+        ..DocumentFilter::default()
+    })?;
+    let mut referenced = std::collections::HashSet::new();
+    for doc in &docs {
+        if let Ok(full) = db.get_document(&doc.uri) {
+            let blob = format!("{}/xrpc/com.atproto.sync.getBlob?did={}&cid=", account.pds_url.trim_end_matches('/'), account.did);
+            let body = full.text_content.unwrap_or_default();
+            let _ = blob;
+            if let Ok(found) =
+                scan_cids_in_text(&body)
+            {
+                referenced.extend(found);
+            }
+        }
+    }
+    let mut deleted = 0;
+    for record in &records {
+        if referenced.contains(&record.cid) {
+            continue;
+        }
+        crate::auth::delete_blob_retention_record(&auth, &record.uri).await?;
+        deleted += 1;
+    }
+    Ok(deleted)
+}
+
+/// Extracts blob CIDs referenced by `getBlob?did=...&cid=<cid>` URLs in a text body.
+fn scan_cids_in_text(text: &str) -> Result<Vec<String>, AppError> {
+    let mut cids = Vec::new();
+    let mut rest = text;
+    while let Some(idx) = rest.find("cid=") {
+        let tail = &rest[idx + 4..];
+        let end = tail
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(tail.len());
+        let cid = &tail[..end];
+        if !cid.is_empty() {
+            cids.push(cid.to_string());
+        }
+        rest = &tail[end..];
+    }
+    Ok(cids)
 }

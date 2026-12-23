@@ -31,6 +31,10 @@ pub enum AppError {
     /// Invalid user input or unsupported record state.
     #[error("invalid input: {0}")]
     InvalidInput(String),
+
+    /// OS desktop notification error.
+    #[error("notification error: {0}")]
+    Notification(String),
 }
 
 /// Serializable IPC error payload (`{ code, message }`).
@@ -54,6 +58,7 @@ impl AppError {
             Self::Network(_) => "NETWORK_ERROR",
             Self::InvalidUrl(_) => "INVALID_URL",
             Self::InvalidInput(_) => "INVALID_INPUT",
+            Self::Notification(_) => "NOTIFICATION_ERROR",
         }
     }
 }

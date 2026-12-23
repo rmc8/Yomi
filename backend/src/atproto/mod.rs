@@ -125,6 +125,109 @@ struct RecordEnvelope {
     value: serde_json::Value,
 }
 
+/// A remote `app.yomi.image` companion record (retention marker for an inline article image).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RemoteImageRecord {
+    pub uri: String,
+    pub cid: String,
+    pub blob_mime_type: Option<String>,
+    pub blob_size: Option<u64>,
+    pub created_at: Option<String>,
+}
+
+/// Lists `app.yomi.image` records in an actor's repository.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the XRPC call fails.
+pub async fn list_image_records(
+    client: &reqwest::Client,
+    pds_url: &str,
+    did: &str,
+) -> Result<Vec<RemoteImageRecord>, AppError> {
+    let records = fetch_all_records(client, pds_url, did, "app.yomi.image", 10).await?;
+    let mut out = Vec::new();
+    for env in records {
+        let Some(cid) = env
+            .value
+            .get("image")
+            .and_then(|i| i.get("ref"))
+            .and_then(|r| r.get("$link"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        let mime = env
+            .value
+            .get("image")
+            .and_then(|i| i.get("mimeType"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        let size = env
+            .value
+            .get("image")
+            .and_then(|i| i.get("size"))
+            .and_then(serde_json::Value::as_u64);
+        let created_at = env
+            .value
+            .get("createdAt")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        out.push(RemoteImageRecord {
+            uri: env.uri,
+            cid,
+            blob_mime_type: mime,
+            blob_size: size,
+            created_at,
+        });
+    }
+    Ok(out)
+}
+
+/// A remote `app.yomi.reading` record merged from the active account's PDS.
+#[derive(Debug, Clone)]
+pub struct RemoteReadingState {
+    pub document: String,
+    pub read: Option<bool>,
+    pub bookmarked: Option<bool>,
+    pub scroll: Option<f64>,
+}
+
+/// Lists `app.yomi.reading` records in an actor's repository.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the XRPC call fails.
+pub async fn list_reading_records(
+    client: &reqwest::Client,
+    pds_url: &str,
+    did: &str,
+) -> Result<Vec<RemoteReadingState>, AppError> {
+    let records = fetch_all_records(client, pds_url, did, "app.yomi.reading", 20).await?;
+    let mut out = Vec::new();
+    for env in records {
+        let Some(document) = env
+            .value
+            .get("document")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        out.push(RemoteReadingState {
+            document,
+            read: env.value.get("read").and_then(serde_json::Value::as_bool),
+            bookmarked: env
+                .value
+                .get("bookmarked")
+                .and_then(serde_json::Value::as_bool),
+            scroll: env.value.get("scroll").and_then(serde_json::Value::as_f64),
+        });
+    }
+    Ok(out)
+}
+
 /// Lightweight actor search result from `app.bsky.actor.searchActors`.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ActorSearchResult {

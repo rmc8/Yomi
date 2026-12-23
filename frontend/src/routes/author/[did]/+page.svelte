@@ -26,6 +26,7 @@
     removeMutedActor,
     subscribePublication,
     syncActor,
+    unsubscribePublication,
     syncSubscriptions,
     type ActorProfile,
     type BskyPost,
@@ -45,6 +46,7 @@
   let mutedDids = $state<string[]>([]);
   let activeAccountDid = $state<string | null>(null);
   let subscribedUris = $state<string[]>([]);
+  let mySubscriptions = $state<SubscriptionRecord[]>([]);
   let subscribingUri = $state<string | null>(null);
   let sourceFilter = $state("all");
   let monthFilter = $state("all");
@@ -83,9 +85,38 @@
       if (!subscribedUris.includes(pubUri)) {
         subscribedUris = [...subscribedUris, pubUri];
       }
+      await loadMySubscriptions();
       void syncSubscriptions().catch(() => {});
     } catch (err) {
       statusMessage = i18n.t("author.subscribeFailed", { error: formatError(err) });
+    } finally {
+      subscribingUri = null;
+    }
+  }
+
+  async function loadMySubscriptions() {
+    if (!activeAccountDid) {
+      mySubscriptions = [];
+      return;
+    }
+    try {
+      mySubscriptions = await listSubscriptions(activeAccountDid);
+    } catch {
+      mySubscriptions = [];
+    }
+  }
+
+  async function handleUnsubscribe(pubUri: string) {
+    const sub = mySubscriptions.find((s) => s.publication_uri === pubUri);
+    if (!sub) return;
+    subscribingUri = pubUri;
+    statusMessage = null;
+    try {
+      await unsubscribePublication(sub.uri, pubUri);
+      subscribedUris = subscribedUris.filter((u) => u !== pubUri);
+      await loadMySubscriptions();
+    } catch (err) {
+      statusMessage = i18n.t("author.unsubscribeFailed", { error: formatError(err) });
     } finally {
       subscribingUri = null;
     }
@@ -179,7 +210,8 @@
     } catch {
       activeAccountDid = null;
     }
-    await loadAuthor(false);
+    await Promise.all([loadAuthor(false), loadMySubscriptions()]);
+    subscribedUris = mySubscriptions.map((s) => s.publication_uri);
   });
 </script>
 
@@ -296,11 +328,21 @@
                       variant={subscribedUris.includes(pub.uri) ? "secondary" : "default"}
                       size="sm"
                       class="h-7 shrink-0 px-2.5 text-xs"
-                      disabled={subscribingUri === pub.uri || subscribedUris.includes(pub.uri)}
-                      onclick={() => void handleSubscribe(pub.uri)}
+                      disabled={
+                        subscribingUri === pub.uri ||
+                        (subscribedUris.includes(pub.uri) &&
+                          !mySubscriptions.some((s) => s.publication_uri === pub.uri))
+                      }
+                      onclick={() => {
+                        if (subscribedUris.includes(pub.uri)) {
+                          void handleUnsubscribe(pub.uri);
+                        } else {
+                          void handleSubscribe(pub.uri);
+                        }
+                      }}
                     >
                       {subscribedUris.includes(pub.uri)
-                        ? i18n.t("author.subscribed")
+                        ? i18n.t("author.unsubscribe")
                         : subscribingUri === pub.uri
                           ? "..."
                           : i18n.t("author.subscribe")}

@@ -739,6 +739,161 @@ impl Database {
         Ok(())
     }
 
+    /// Returns the number of unread cached documents (excluding muted actors and future posts).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn count_unread_documents(&self) -> Result<u32, AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let cutoff = Utc::now().to_rfc3339();
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM documents
+             WHERE is_read = 0 AND published_at <= ?1
+               AND author_did NOT IN (SELECT did FROM muted_actors)",
+            params![cutoff],
+            |row| row.get(0),
+        )?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
+    /// Returns a setting value by key, if present.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>, AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let value = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(value)
+    }
+
+    /// Upserts a setting value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Persists the set of hidden content labels (JSON array of lowercase label names).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn set_hidden_labels(&self, labels: &[String]) -> Result<(), AppError> {
+        let normalized: Vec<String> = labels
+            .iter()
+            .map(|l| l.trim().to_ascii_lowercase())
+            .filter(|l| !l.is_empty())
+            .collect();
+        let json = serde_json::to_string(&normalized)
+            .map_err(|err| AppError::Io(format!("label rules serialize error: {err}")))?;
+        self.set_setting("hidden_labels", &json)
+    }
+
+    /// Returns the configured hidden labels.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn hidden_labels(&self) -> Result<Vec<String>, AppError> {
+        let Some(raw) = self.get_setting("hidden_labels")? else {
+            return Ok(Vec::new());
+        };
+        serde_json::from_str::<Vec<String>>(&raw).map_err(|err| {
+            AppError::InvalidInput(format!("invalid hidden_labels setting: {err}"))
+        })
+    }
+
+    /// Returns a list of `site.standard.document` records published by `author_did` whose
+    /// canonical URL or text contains `url` (used to find unreferenced image blobs).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn documents_referencing(&self, needle: &str) -> Result<Vec<DocumentRecord>, AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let pattern = format!("%{needle}%");
+        let mut stmt = conn.prepare(
+            "SELECT uri, author_did, author_handle, site_ref, source_domain, title, canonical_url,
+                    description, NULL AS text_content, NULL AS extracted_html, published_at, lang, tags_json,
+                    is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at,
+                    COALESCE(LENGTH(text_content), LENGTH(extracted_html), 0) AS content_length,
+                    cover_image_url, content_type, labels_json
+             FROM documents
+             WHERE (text_content LIKE ?1 OR extracted_html LIKE ?1 OR canonical_url LIKE ?1)",
+        )?;
+        let rows = stmt.query_map(params![pattern], map_document)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Removes locally cached documents for the given DIDs whose records no longer exist on
+    /// their PDS, and prunes their FTS rows.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn prune_documents_not_in(
+        &self,
+        author_did: &str,
+        keep_uris: &[String],
+    ) -> Result<usize, AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let mut stmt = conn.prepare("SELECT uri FROM documents WHERE author_did = ?1")?;
+        let existing = stmt
+            .query_map(params![author_did], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let keep: std::collections::HashSet<&str> =
+            keep_uris.iter().map(String::as_str).collect();
+        let mut removed = 0;
+        for uri in existing {
+            if keep.contains(uri.as_str()) {
+                continue;
+            }
+            conn.execute("DELETE FROM documents WHERE uri = ?1", params![uri])?;
+            conn.execute("DELETE FROM documents_fts WHERE uri = ?1", params![uri])?;
+            removed += 1;
+        }
+        Ok(removed)
+    }
+
+    /// Removes a cached subscription row.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn remove_publication_subscription(&self, uri: &str) -> Result<(), AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        conn.execute(
+            "UPDATE publications SET is_subscribed = 0 WHERE uri = ?1",
+            params![uri],
+        )?;
+        Ok(())
+    }
+
+    /// Removes all cached documents belonging to an author (used when unsubscribing).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn clear_author_documents(&self, author_did: &str) -> Result<usize, AppError> {
+        self.prune_documents_not_in(author_did, &[])
+    }
+
     /// Removes an actor from the mute list.
     ///
     /// # Errors
@@ -757,12 +912,21 @@ impl Database {
     /// Returns [`AppError`] on lock or SQLite failure.
     pub fn list_drafts(&self) -> Result<Vec<DraftRecord>, AppError> {
         let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let active: Option<String> = conn
+            .query_row(
+                "SELECT did FROM accounts WHERE is_active = 1 LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let filter = active.unwrap_or_else(|| "local".to_string());
         let mut stmt = conn.prepare(
             "SELECT id, account_did, target_site_ref, remote_uri, title, slug,
                     body_markdown, tags_json, description, cover_image_json, scheduled_at, updated_at
-             FROM drafts ORDER BY updated_at DESC",
+             FROM drafts WHERE account_did = ?1 OR account_did = 'local'
+             ORDER BY updated_at DESC",
         )?;
-        let mapped = stmt.query_map([], |row| {
+        let mapped = stmt.query_map(params![filter], |row| {
             Ok(DraftRecord {
                 id: row.get(0)?,
                 account_did: row.get(1)?,

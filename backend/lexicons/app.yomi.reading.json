@@ -1,0 +1,22 @@
+{
+  "lexicon": 1,
+  "id": "app.yomi.reading",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "Per-document reading state (read flag, bookmark, scroll position) synced across Yomi devices.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["document", "updatedAt"],
+        "properties": {
+          "document": { "type": "string", "format": "at-uri" },
+          "read": { "type": "boolean" },
+          "bookmarked": { "type": "boolean" },
+          "scroll": { "type": "number" },
+          "updatedAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

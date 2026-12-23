@@ -298,6 +298,107 @@
   border-top-left-radius: 0;
 }
 
+.prose-yomi mark.yomi-find {
+  background: color-mix(in oklch, var(--primary) 25%, transparent);
+  color: inherit;
+  border-radius: 0.15rem;
+  padding: 0 0.05rem;
+}
+.prose-yomi mark.yomi-find-active {
+  background: color-mix(in oklch, var(--primary) 55%, transparent);
+  outline: 1px solid var(--primary);
+}
+.prose-yomi .yomi-og-card {
+  margin: 1.4em 0;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  overflow: hidden;
+  background: var(--card);
+}
+.prose-yomi .yomi-og-card a {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.85rem 1rem;
+  text-decoration: none;
+  color: inherit;
+}
+.prose-yomi .yomi-og-card .yomi-og-title {
+  font-weight: 600;
+  line-height: 1.4;
+}
+.prose-yomi .yomi-og-card .yomi-og-url {
+  font-size: 0.8em;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.prose-yomi .yomi-og-card .yomi-og-desc {
+  font-size: 0.85em;
+  color: var(--muted-foreground);
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.prose-yomi .yomi-og-card .yomi-og-image {
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  margin-bottom: 0.5rem;
+}
+
+.prose-yomi pre code.hljs {
+  display: block;
+  overflow-x: auto;
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--muted-foreground);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-name,
+.hljs-meta {
+  color: #6b46c1;
+  font-weight: 600;
+}
+.dark .hljs-keyword,
+.dark .hljs-selector-tag,
+.dark .hljs-name,
+.dark .hljs-meta {
+  color: #c4b5fd;
+}
+.hljs-string,
+.hljs-attr,
+.hljs-template-variable {
+  color: #2f855a;
+}
+.dark .hljs-string,
+.dark .hljs-attr,
+.dark .hljs-template-variable {
+  color: #86efac;
+}
+.hljs-number,
+.hljs-literal,
+.hljs-built_in {
+  color: #b45309;
+}
+.dark .hljs-number,
+.dark .hljs-literal,
+.dark .hljs-built_in {
+  color: #fcd34d;
+}
+.hljs-title,
+.hljs-section {
+  color: #1d4ed8;
+}
+.dark .hljs-title,
+.dark .hljs-section {
+  color: #93c5fd;
+}
+
 @media print {
   html,
   body {
@@ -322,5 +423,13 @@
   .prose-yomi a {
     color: inherit !important;
     text-decoration: underline !important;
+  }
+  .hljs-comment,
+  .hljs-keyword,
+  .hljs-string,
+  .hljs-number,
+  .hljs-title,
+  .hljs-meta {
+    color: inherit !important;
   }
 }

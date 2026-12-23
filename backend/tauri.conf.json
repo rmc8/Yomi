@@ -27,7 +27,27 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis", "msi", "deb", "appimage", "dmg"],
+    "publisher": "rmc8",
+    "homepage": "https://github.com/rmc8/Yomi",
+    "copyright": "Copyright (C) 2026 rmc8",
+    "category": "Productivity",
+    "shortDescription": "Standard.site reader and editor",
+    "longDescription": "Yomi is a desktop Standard.site (AT Protocol) reader and editor built with Tauri, SvelteKit, and ATrium/Jacquard.",
+    "license": "GPL-3.0-or-later",
+    "licenseFile": "../LICENSE",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      }
+    },
+    "linux": {
+      "deb": {
+        "section": "net",
+        "depends": []
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

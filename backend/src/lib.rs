@@ -8,6 +8,7 @@ pub mod atproto;
 pub mod auth;
 pub mod commands;
 pub mod db;
+pub mod desktop;
 pub mod error;
 pub mod i18n;
 pub mod lang;
@@ -27,6 +28,16 @@ use crate::db::Database;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .target(tauri_plugin_log::Target::new(
+                    tauri_plugin_log::TargetKind::LogDir { file_name: Some("yomi".to_string()) },
+                ))
+                .level(log::LevelFilter::Info)
+                .build(),
+        )
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let db_path = app
@@ -41,8 +52,10 @@ pub fn run() {
                 .map_err(|err| format!("failed to build http client: {err}"))?;
             app.manage(db);
             app.manage(http);
+            desktop::init(app)?;
             Ok(())
         })
+        .on_window_event(desktop::handle_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::documents_list,
             commands::documents_get,
@@ -51,6 +64,10 @@ pub fn run() {
             commands::documents_set_read,
             commands::documents_set_bookmark,
             commands::documents_set_scroll,
+            commands::reading_state_set_read,
+            commands::reading_state_set_bookmark,
+            commands::reading_state_set_scroll,
+            commands::reading_state_sync,
             commands::documents_sync_actor,
             commands::documents_sync_subscriptions,
             commands::documents_fetch_reader,
@@ -74,6 +91,7 @@ pub fn run() {
             commands::documents_upload_image,
             commands::publications_list,
             commands::publications_subscribe,
+            commands::publications_unsubscribe,
             commands::subscriptions_list,
             commands::actors_get_profile,
             commands::actors_recent_posts,
@@ -86,7 +104,23 @@ pub fn run() {
             commands::import_data,
             commands::app_print,
             commands::settings_set_locale,
+            commands::background_sync_tick,
+            commands::update_tray_unread,
+            commands::show_desktop_notification,
+            commands::background_sync_tick,
+            commands::unread_document_count,
+            commands::images_cleanup,
+            commands::images_list,
+            commands::label_rules_get,
+            commands::label_rules_set,
+            commands::settings_get,
+            commands::settings_set,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                desktop::save_window_state(app);
+            }
+        });
 }

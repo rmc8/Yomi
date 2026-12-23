@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { marked } from "marked";
-  import DOMPurify from "dompurify";
+  import { renderMarkdown } from "$lib/markdown";
   import { i18n } from "$lib/i18n.svelte";
   import { cn } from "$lib/utils";
   import { Button } from "$lib/components/ui/button";
@@ -88,9 +87,7 @@
           i18n.t("write.publication"))
   );
 
-  const previewHtml = $derived(
-    DOMPurify.sanitize(marked.parse(body, { async: false, breaks: true }))
-  );
+  const previewHtml = $derived(renderMarkdown(body));
 
   const charCount = $derived(body.length);
   const isReadOnly = $derived(readOnlyReason !== null);
@@ -102,6 +99,7 @@
     coverPreviewUrl ?? (coverRemoving ? null : coverImageUrl)
   );
   const checklist = $derived([
+    // Schedule is still an immediate publish with a custom timestamp (see scheduleNotice).
     { label: i18n.t("write.checkTitle"), ok: title.trim().length > 0, required: true },
     { label: i18n.t("write.checkBody"), ok: body.trim().length > 0, required: true },
     {
@@ -115,7 +113,12 @@
       required: false
     },
     { label: i18n.t("write.checkTags"), ok: tagsInput.trim().length > 0, required: false },
-    { label: i18n.t("write.checkSchedule"), ok: true, required: false }
+    {
+      key: "schedule",
+      label: i18n.t("write.checkSchedule"),
+      ok: true,
+      required: false
+    }
   ]);
   const canPublish = $derived(
     checklist.filter((item) => item.required).every((item) => item.ok)
@@ -779,6 +782,10 @@
           {/if}
         </div>
 
+        {#if scheduledAt}
+          <p class="text-xs text-muted-foreground">{i18n.t("write.scheduleNotice")}</p>
+        {/if}
+
         <div class="flex flex-wrap items-center gap-3 text-xs text-muted-foreground tabular-nums">
           <span>{i18n.t("write.writingTime", { time: formatElapsed(writingSeconds) })}</span>
           <label class="flex items-center gap-1.5">
@@ -854,13 +861,18 @@
     </AlertDialog.Header>
     <ul class="flex flex-col gap-2 py-2 text-sm">
       {#each checklist as item (item.label)}
-        <li class="flex items-center gap-2">
-          <span class={item.ok ? "text-primary" : item.required ? "text-destructive" : "text-muted-foreground"}>
-            {item.ok ? "✓" : item.required ? "✗" : "–"}
-          </span>
-          <span class={item.ok ? "" : item.required ? "text-destructive" : "text-muted-foreground"}>
-            {item.label}{item.required ? "" : i18n.t("write.optional")}
-          </span>
+        <li class="flex flex-col gap-0.5">
+          <div class="flex items-center gap-2">
+            <span class={item.ok ? "text-primary" : item.required ? "text-destructive" : "text-muted-foreground"}>
+              {item.ok ? "✓" : item.required ? "✗" : "–"}
+            </span>
+            <span class={item.ok ? "" : item.required ? "text-destructive" : "text-muted-foreground"}>
+              {item.label}{item.required ? "" : i18n.t("write.optional")}
+            </span>
+          </div>
+          {#if item.key === "schedule" && scheduledAt}
+            <span class="pl-5 text-xs text-muted-foreground">{i18n.t("write.scheduleNotice")}</span>
+          {/if}
         </li>
       {/each}
     </ul>

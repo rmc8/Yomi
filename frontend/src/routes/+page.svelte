@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
+  import { listen as listenEvent } from "@tauri-apps/api/event";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { marked } from "marked";
+  import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import DOMPurify from "dompurify";
   import { cn } from "$lib/utils";
   import { Button } from "$lib/components/ui/button";
@@ -31,6 +32,8 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import { i18n, LOCALE_OPTIONS, type Locale } from "$lib/i18n.svelte";
   import { hasSensitiveLabel, parseLabels } from "$lib/labels";
+  import { highlightPlain, renderMarkdown, withHeadingIds, type TocEntry } from "$lib/markdown";
+  import { backgroundStore } from "$lib/background.svelte";
   import {
     ACCENT_OPTIONS,
     FONT_OPTIONS,
@@ -43,16 +46,19 @@
   } from "$lib/theme.svelte";
   import {
     cacheImage,
+    cleanupRemoteImages,
     discoverSearch,
     exportData,
     fetchDiscover,
     fetchReader,
     formatError,
     getDocument,
+    getLabelRules,
     importData,
     listAccounts,
     listDocuments,
     listMutedActors,
+    linkPreview,
     removeMutedActor,
     loginAppPassword,
     loginOAuth,
@@ -61,9 +67,11 @@
     searchActors,
     searchDocuments,
     setBookmark,
+    setLabelRules,
     setRead,
     setScrollPosition,
     switchAccount,
+    syncReadingState,
     syncActor,
     syncSubscriptions
   } from "$lib/api";
@@ -96,6 +104,28 @@
     { key: "science", query: "サイエンス" },
     { key: "education", query: "教育" },
     { key: "politics", query: "政治" }
+  ];
+
+  const SHORTCUTS = [
+    { keys: "/", label: "shortcuts.search" },
+    { keys: "r", label: "shortcuts.random" },
+    { keys: "g", label: "shortcuts.discover" },
+    { keys: "f", label: "shortcuts.following" },
+    { keys: "u", label: "shortcuts.unread" },
+    { keys: "b", label: "shortcuts.bookmarked" },
+    { keys: "Esc", label: "shortcuts.back" },
+    { keys: "?", label: "shortcuts.help" }
+  ];
+
+  const SENSITIVE_LABEL_OPTIONS = [
+    "nsfw",
+    "porn",
+    "adult",
+    "sensitive",
+    "spoiler",
+    "graphic-media",
+    "gore",
+    "violence"
   ];
 
   function detectDefaultLang(): string {
@@ -141,7 +171,30 @@
   let transferPath = $state("");
   let transferStatus = $state<string | null>(null);
   let transferring = $state(false);
+  let shortcutsOpen = $state(false);
+  let readerFindQuery = $state("");
+  let readerFindCount = $state(0);
+  let readerFindIndex = $state(0);
+  let hiddenLabels = $state<string[]>([]);
+  let labelRulesStatus = $state<string | null>(null);
+  let imageCleanupBusy = $state(false);
+  let imageCleanupStatus = $state<string | null>(null);
+  let searchNotice = $state<string | null>(null);
+  let menuUnlisteners: UnlistenFn[] = [];
   const imageSrcCache = new Map<string, Promise<string>>();
+
+  type UnlistenFn = () => void;
+
+  function isHiddenByLabels(doc: DocumentRecord): boolean {
+    if (hiddenLabels.length === 0) return false;
+    return parseLabels(doc.labels_json).some((label) =>
+      hiddenLabels.includes(label.toLowerCase())
+    );
+  }
+
+  const visibleDocuments = $derived(
+    hiddenLabels.length === 0 ? documents : documents.filter((d) => !isHiddenByLabels(d))
+  );
 
   const LANG_OPTIONS = [
     { value: "all", label: "" },
@@ -182,6 +235,79 @@
     return pending;
   }
 
+  function clearReaderFind() {
+    if (!readerPane) return;
+    const marks = readerPane.querySelectorAll("mark.yomi-find");
+    for (const mark of marks) {
+      const parent = mark.parentNode;
+      if (!parent) continue;
+      parent.replaceChild(document.createTextNode(mark.textContent ?? ""), mark);
+      parent.normalize();
+    }
+  }
+
+  function applyReaderFind() {
+    if (!readerPane) return;
+    clearReaderFind();
+    const query = readerFindQuery.trim();
+    if (!query) {
+      readerFindCount = 0;
+      readerFindIndex = 0;
+      return;
+    }
+    const root = readerPane.querySelector(".prose-yomi");
+    if (!root) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+    const lower = query.toLowerCase();
+    let total = 0;
+    for (const node of nodes) {
+      if (!node.nodeValue) continue;
+      const text = node.nodeValue;
+      const lowered = text.toLowerCase();
+      if (!lowered.includes(lower)) continue;
+      const frag = document.createDocumentFragment();
+      let cursor = 0;
+      let found = lowered.indexOf(lower, cursor);
+      while (found !== -1) {
+        if (found > cursor) frag.appendChild(document.createTextNode(text.slice(cursor, found)));
+        const mark = document.createElement("mark");
+        mark.className = "yomi-find";
+        mark.textContent = text.slice(found, found + query.length);
+        frag.appendChild(mark);
+        total++;
+        cursor = found + query.length;
+        found = lowered.indexOf(lower, cursor);
+      }
+      if (cursor < text.length) frag.appendChild(document.createTextNode(text.slice(cursor)));
+      node.parentNode?.replaceChild(frag, node);
+    }
+    readerFindCount = total;
+    if (total > 0) {
+      readerFindIndex = 0;
+      focusFindMark(0);
+    } else {
+      readerFindIndex = 0;
+    }
+  }
+
+  function focusFindMark(index: number) {
+    if (!readerPane) return;
+    const marks = readerPane.querySelectorAll<HTMLElement>("mark.yomi-find");
+    marks.forEach((m) => m.classList.remove("yomi-find-active"));
+    const target = marks[index];
+    if (!target) return;
+    target.classList.add("yomi-find-active");
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+
+  function stepReaderFind(delta: number) {
+    if (readerFindCount === 0) return;
+    readerFindIndex = (readerFindIndex + delta + readerFindCount) % readerFindCount;
+    focusFindMark(readerFindIndex);
+  }
+
   async function hydrateReaderImages() {
     await tick();
     if (!readerPane) return;
@@ -193,6 +319,39 @@
       void cachedImageUrl(remote).then((src) => {
         if (img.dataset.remoteSrc === remote) img.src = src;
       });
+    }
+    const cards = readerPane.querySelectorAll<HTMLElement>(".yomi-og-card[data-url]");
+    for (const card of cards) {
+      if (card.dataset.ogLoaded === "1") continue;
+      const url = card.dataset.url;
+      if (!url) continue;
+      card.dataset.ogLoaded = "1";
+      void linkPreview(url)
+        .then((preview) => {
+          const title = preview.title?.trim();
+          if (!title) return;
+          const a = card.querySelector("a");
+          if (!a) return;
+          const titleEl = card.querySelector<HTMLElement>(".yomi-og-title");
+          if (titleEl) titleEl.textContent = title;
+          const urlEl = card.querySelector<HTMLElement>(".yomi-og-url");
+          if (urlEl) urlEl.textContent = preview.site_name ?? new URL(url).hostname;
+          if (preview.description) {
+            const desc = document.createElement("span");
+            desc.className = "yomi-og-desc";
+            desc.textContent = preview.description;
+            a.append(desc);
+          }
+          if (preview.image) {
+            const img = document.createElement("img");
+            img.className = "yomi-og-image";
+            img.setAttribute("loading", "lazy");
+            img.src = preview.image;
+            a.prepend(img);
+          }
+          card.classList.add("yomi-og-loaded");
+        })
+        .catch(() => {});
     }
   }
 
@@ -218,7 +377,14 @@
     const hasBody = Boolean(selectedDoc?.extracted_html || selectedDoc?.text_content);
     if (!key || !hasBody) return;
     void syncedAt;
-    void hydrateReaderImages();
+    void hydrateReaderImages().then(() => applyReaderFind());
+  });
+
+  $effect(() => {
+    const docKey = selectedDoc?.uri;
+    readerFindQuery;
+    if (!docKey) return;
+    void tick().then(() => applyReaderFind());
   });
 
   // Automatically extract external article bodies once per document when the record has no body.
@@ -270,6 +436,10 @@
         activeTab = "bookmarked";
         void refreshList();
         break;
+      case "?":
+        event.preventDefault();
+        shortcutsOpen = true;
+        break;
     }
   }
 
@@ -283,6 +453,25 @@
       transferStatus = i18n.t("status.exportFailed", { error: formatError(err) });
     } finally {
       transferring = false;
+    }
+  }
+
+  async function handlePickImportFile() {
+    try {
+      if (transferSource === "whitewind") return;
+      const selected = await openDialog({
+        multiple: false,
+        directory: transferSource === "markdown",
+        filters:
+          transferSource === "markdown"
+            ? undefined
+            : [{ name: "Feed XML", extensions: ["xml", "rss", "atom"] }]
+      });
+      if (typeof selected === "string") {
+        transferPath = selected;
+      }
+    } catch (err) {
+      transferStatus = i18n.t("status.importFailed", { error: formatError(err) });
     }
   }
 
@@ -316,11 +505,18 @@
   async function refreshList() {
     loading = true;
     errorMessage = null;
+    searchNotice = null;
     try {
       const filter = buildFilter();
       const q = searchQuery.trim();
       if (q && activeTab === "discover") {
-        documents = await discoverSearch(q, filter, 50);
+        try {
+          documents = await discoverSearch(q, filter, 50);
+        } catch (err) {
+          // Remote search unavailable (offline / AppView outage): fall back to local cache.
+          documents = await searchDocuments(q, filter);
+          searchNotice = i18n.t("list.localFallback");
+        }
       } else {
         documents = q ? await searchDocuments(q, filter) : await listDocuments(filter);
       }
@@ -353,6 +549,9 @@
   }
 
   function backToList() {
+    clearReaderFind();
+    readerFindQuery = "";
+    readerFindCount = 0;
     selectedUri = null;
     scrollProgress = 0;
   }
@@ -528,6 +727,8 @@
   }
 
   const renderedCache = new Map<string, string>();
+  const tocCache = new Map<string, TocEntry[]>();
+  const readerToc = $derived(tocFor(selectedDoc?.uri));
 
   function resolveUrl(raw: string, base: string | null): string {
     if (!base || !raw) return raw;
@@ -558,7 +759,7 @@
         (_, lang: string, title: string) =>
           `<div class="code-title">${title.trim()}</div>\n\`\`\`${lang}`
       );
-      rawHtml = marked.parse(normalized, { async: false, breaks: true });
+      rawHtml = renderMarkdown(normalized);
     } else if (doc.extracted_html) {
       rawHtml = doc.extracted_html;
     }
@@ -571,6 +772,18 @@
     if (typeof DOMParser !== "undefined") {
       const parsed = new DOMParser().parseFromString(sanitized, "text/html");
       const base = doc.canonical_url ?? (doc.source_domain ? `https://${doc.source_domain}` : null);
+      if (!useMarkdown) {
+        for (const pre of parsed.querySelectorAll("pre")) {
+          const code = pre.querySelector("code");
+          if (!code || code.classList.contains("hljs")) continue;
+          const cls = code.getAttribute("class") ?? "";
+          const match = cls.match(/language-([\w-]+)/);
+          const lang = match ? match[1] : "";
+          code.textContent = code.textContent ?? "";
+          code.setAttribute("class", `hljs${lang ? ` language-${lang}` : ""}`);
+          code.setAttribute("data-lang", lang);
+        }
+      }
       for (const img of parsed.querySelectorAll("img")) {
         const src = img.getAttribute("src");
         if (src) img.setAttribute("src", resolveUrl(src, base));
@@ -640,9 +853,63 @@
       }
       finalHtml = parsed.body.innerHTML;
     }
+    if (typeof DOMParser !== "undefined") {
+      const ogDoc = new DOMParser().parseFromString(finalHtml, "text/html");
+      for (const p of ogDoc.querySelectorAll("p")) {
+        const links = p.querySelectorAll("a");
+        if (links.length !== 1) continue;
+        const a = links[0];
+        const href = a.getAttribute("href") ?? "";
+        if (!/^https?:\/\//i.test(href)) continue;
+        const text = (p.textContent ?? "").trim();
+        if (text !== href && text !== a.textContent?.trim()) continue;
+        if (p.children.length !== 1) continue;
+        const card = ogDoc.createElement("div");
+        card.className = "yomi-og-card";
+        card.setAttribute("data-url", href);
+        card.innerHTML =
+          `<a href="${href.replace(/"/g, "&quot;")}" target="_blank" rel="noopener noreferrer">` +
+          `<span class="yomi-og-title">${escapeHtml(href)}</span>` +
+          `<span class="yomi-og-url">${escapeHtml(href)}</span>` +
+          `</a>`;
+        p.replaceWith(card);
+      }
+      finalHtml = ogDoc.body.innerHTML;
+    }
+    if (typeof DOMParser !== "undefined") {
+      const hlDoc = new DOMParser().parseFromString(finalHtml, "text/html");
+      let changed = false;
+      for (const code of hlDoc.querySelectorAll("pre > code.hljs[data-lang]")) {
+        const lang = code.getAttribute("data-lang") ?? "";
+        const text = code.textContent ?? "";
+        if (code.querySelector("span.hljs-keyword,span.hljs-string,span.hljs-number,span.hljs-title")) {
+          continue;
+        }
+        code.innerHTML = highlightPlain(text, lang);
+        code.removeAttribute("data-lang");
+        changed = true;
+      }
+      if (changed) finalHtml = hlDoc.body.innerHTML;
+    }
+    const withIds = withHeadingIds(finalHtml);
+    finalHtml = withIds.html;
+    tocCache.set(doc.uri, withIds.toc);
 
     renderedCache.set(cacheKey, finalHtml);
     return finalHtml;
+  }
+
+  function tocFor(uri: string | null | undefined): TocEntry[] {
+    if (!uri) return [];
+    return tocCache.get(uri) ?? [];
+  }
+
+  function escapeHtml(value: string): string {
+    return value
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
   }
 
   async function refreshAccounts() {
@@ -659,6 +926,55 @@
     } catch {
       mutedActors = [];
     }
+  }
+
+  async function loadHiddenLabels() {
+    try {
+      hiddenLabels = await getLabelRules();
+    } catch {
+      hiddenLabels = [];
+    }
+  }
+
+  async function toggleHiddenLabel(label: string) {
+    const next = hiddenLabels.includes(label)
+      ? hiddenLabels.filter((l) => l !== label)
+      : [...hiddenLabels, label];
+    hiddenLabels = next;
+    try {
+      await setLabelRules(next);
+      labelRulesStatus = null;
+    } catch (err) {
+      labelRulesStatus = formatError(err);
+    }
+  }
+
+  async function handleCleanupImages() {
+    imageCleanupBusy = true;
+    imageCleanupStatus = null;
+    try {
+      const count = await cleanupRemoteImages();
+      imageCleanupStatus = i18n.t("settings.imageCleanupResult", { count });
+    } catch (err) {
+      imageCleanupStatus = i18n.t("settings.imageCleanupFailed", { error: formatError(err) });
+    } finally {
+      imageCleanupBusy = false;
+    }
+  }
+
+  async function registerMenuEvents() {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    const listeners = await Promise.all([
+      listenEvent("menu://refresh", () => void refreshList()),
+      listenEvent("menu://settings", () => {
+        settingsDialogOpen = true;
+        void loadMutedActors();
+        void loadHiddenLabels();
+      }),
+      listenEvent("menu://shortcuts", () => (shortcutsOpen = true)),
+      listenEvent("menu://write", () => window.location.assign("/write"))
+    ]).catch(() => [] as UnlistenFn[]);
+    menuUnlisteners = listeners;
   }
 
   async function handleUnmute(did: string) {
@@ -708,6 +1024,7 @@
   async function syncSubscriptionsAndRefresh() {
     try {
       await syncSubscriptions();
+      await syncReadingState().catch(() => 0);
       await refreshList();
     } catch {
       // No active account or offline: keep the cached feed.
@@ -719,7 +1036,9 @@
       await switchAccount(did);
       authStatus = i18n.t("auth.switched");
       await refreshAccounts();
+      await syncReadingState().catch(() => 0);
       void syncSubscriptionsAndRefresh();
+      void refreshList();
     } catch (err) {
       authStatus = i18n.t("auth.switchFailed", { error: formatError(err) });
     }
@@ -745,11 +1064,18 @@
         void syncSubscriptionsAndRefresh();
       }
     }, 5 * 60 * 1000);
+    void registerMenuEvents();
     return () => clearInterval(timer);
+  });
+
+  onDestroy(() => {
+    for (const unlisten of menuUnlisteners) unlisten();
+    menuUnlisteners = [];
   });
 
   onMount(async () => {
     void refreshList();
+    void loadHiddenLabels();
     void refreshAccounts().then(() => {
       if (activeAccount) void syncSubscriptionsAndRefresh();
     });
@@ -784,6 +1110,29 @@
       </div>
 
       <div class="flex shrink-0 items-center gap-2">
+        <div class="flex items-center gap-1">
+          <Input
+            type="search"
+            placeholder={i18n.t("reader.findPlaceholder")}
+            class="h-8 w-40 text-xs"
+            bind:value={readerFindQuery}
+            oninput={() => applyReaderFind()}
+            onkeydown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                stepReaderFind(e.shiftKey ? -1 : 1);
+              } else if (e.key === "Escape") {
+                readerFindQuery = "";
+                applyReaderFind();
+              }
+            }}
+          />
+          {#if readerFindQuery.trim()}
+            <span class="w-10 text-center text-xs text-muted-foreground tabular-nums">
+              {readerFindCount > 0 ? `${readerFindIndex + 1}/${readerFindCount}` : "0"}
+            </span>
+          {/if}
+        </div>
         <Button
           variant={selectedDoc.is_read ? "secondary" : "outline"}
           size="sm"
@@ -854,7 +1203,8 @@
       onscroll={handleScroll}
       class="flex-1 overflow-y-auto"
     >
-      <article class="mx-auto flex max-w-3xl flex-col gap-6 px-10 py-14">
+      <div class="mx-auto flex max-w-5xl gap-10 px-10 py-14">
+      <article class="flex min-w-0 max-w-3xl flex-1 flex-col gap-6">
         <div class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
             <span>{formatDate(selectedDoc.published_at)}</span>
@@ -1010,6 +1360,25 @@
           </div>
         {/if}
       </article>
+      {#if readerToc.length > 0}
+        <aside class="hidden w-56 shrink-0 lg:block">
+          <nav class="sticky top-6 flex flex-col gap-1.5 text-xs" aria-label={i18n.t("reader.toc")}>
+            <span class="mb-1 font-medium text-muted-foreground">{i18n.t("reader.toc")}</span>
+            {#each readerToc as entry (entry.id)}
+              <a
+                href={`#${entry.id}`}
+                class={cn(
+                  "truncate text-muted-foreground underline-offset-4 hover:text-foreground hover:underline",
+                  entry.level === 3 && "pl-3"
+                )}
+              >
+                {entry.text}
+              </a>
+            {/each}
+          </nav>
+        </aside>
+      {/if}
+      </div>
     </main>
   {:else}
     <!-- Library / List Mode (wide, scannable, centered) -->
@@ -1043,6 +1412,7 @@
           onclick={() => {
             settingsDialogOpen = true;
             void loadMutedActors();
+            void loadHiddenLabels();
           }}
         >
           <SettingsIcon class="size-4" />
@@ -1078,7 +1448,7 @@
                     : i18n.t("tab.bookmarked")}
             </h1>
             <span class="text-xs text-muted-foreground tabular-nums">
-              {i18n.t("common.count", { count: documents.length })}
+              {i18n.t("common.count", { count: visibleDocuments.length })}
             </span>
           </div>
 
@@ -1185,7 +1555,7 @@
               </div>
             {/each}
           </div>
-        {:else if documents.length === 0}
+        {:else if visibleDocuments.length === 0}
           <div class="py-12">
             <Empty.Root>
               <Empty.Header>
@@ -1198,8 +1568,11 @@
             </Empty.Root>
           </div>
         {:else}
+          {#if searchNotice}
+            <p class="text-xs text-muted-foreground">{searchNotice}</p>
+          {/if}
           <ul class="flex flex-col divide-y divide-border border-t border-b border-border">
-            {#each documents as doc (doc.uri)}
+            {#each visibleDocuments as doc (doc.uri)}
               <li>
                 <button
                   type="button"
@@ -1582,6 +1955,65 @@
       </div>
 
       <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.hiddenLabels")}</span>
+        <p class="text-xs text-muted-foreground">{i18n.t("settings.hiddenLabelsDescription")}</p>
+        <div class="flex flex-wrap gap-1.5">
+          {#each SENSITIVE_LABEL_OPTIONS as label (label)}
+            <Button
+              type="button"
+              variant={hiddenLabels.includes(label) ? "default" : "outline"}
+              size="sm"
+              class="h-7 px-2.5 text-xs"
+              onclick={() => void toggleHiddenLabel(label)}
+            >
+              {label}
+            </Button>
+          {/each}
+        </div>
+        {#if labelRulesStatus}
+          <p class="text-xs text-destructive">{labelRulesStatus}</p>
+        {/if}
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.background")}</span>
+        <label class="flex items-center justify-between gap-3 text-sm">
+          <span>{i18n.t("settings.backgroundSync")}</span>
+          <input
+            type="checkbox"
+            checked={backgroundStore.backgroundSync}
+            onchange={(e) => backgroundStore.setBackgroundSync(e.currentTarget.checked)}
+          />
+        </label>
+        <label class="flex items-center justify-between gap-3 text-sm">
+          <span>{i18n.t("settings.notifyNew")}</span>
+          <input
+            type="checkbox"
+            checked={backgroundStore.notifyNew}
+            onchange={(e) => backgroundStore.setNotifyNew(e.currentTarget.checked)}
+          />
+        </label>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.images")}</span>
+        <div class="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={imageCleanupBusy}
+            onclick={() => void handleCleanupImages()}
+          >
+            {imageCleanupBusy ? "..." : i18n.t("settings.imageCleanup")}
+          </Button>
+        </div>
+        {#if imageCleanupStatus}
+          <p class="text-xs text-muted-foreground">{imageCleanupStatus}</p>
+        {/if}
+      </div>
+
+      <div class="flex flex-col gap-2">
         <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.muted")}</span>
         {#if mutedActors.length === 0}
           <p class="text-xs text-muted-foreground">{i18n.t("settings.mutedEmpty")}</p>
@@ -1676,6 +2108,17 @@
               </Select.Group>
             </Select.Content>
           </Select.Root>
+          {#if transferSource !== "whitewind"}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={transferring}
+              onclick={() => void handlePickImportFile()}
+            >
+              {i18n.t("settings.importBrowse")}
+            </Button>
+          {/if}
           <Input
             placeholder={i18n.t("settings.importPlaceholder")}
             class="h-8 min-w-0 flex-1 text-xs"
@@ -1698,6 +2141,29 @@
 
     <Dialog.Footer>
       <Button type="button" variant="outline" onclick={() => (settingsDialogOpen = false)}>
+        {i18n.t("action.close")}
+      </Button>
+    </Dialog.Footer>
+  </Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root bind:open={shortcutsOpen}>
+  <Dialog.Content class="sm:max-w-sm">
+    <Dialog.Header>
+      <Dialog.Title>{i18n.t("shortcuts.title")}</Dialog.Title>
+    </Dialog.Header>
+    <ul class="flex flex-col gap-2 py-2 text-sm">
+      {#each SHORTCUTS as item (item.keys)}
+        <li class="flex items-center justify-between gap-3">
+          <span class="text-muted-foreground">{i18n.t(item.label)}</span>
+          <kbd class="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs">
+            {item.keys}
+          </kbd>
+        </li>
+      {/each}
+    </ul>
+    <Dialog.Footer>
+      <Button type="button" variant="outline" onclick={() => (shortcutsOpen = false)}>
         {i18n.t("action.close")}
       </Button>
     </Dialog.Footer>

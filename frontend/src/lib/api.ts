@@ -40,15 +40,31 @@ export function randomDocument(): Promise<DocumentRecord> {
 }
 
 export function setRead(uri: string, isRead: boolean): Promise<void> {
-  return invoke<void>("documents_set_read", { uri, isRead });
+  return invoke<void>("reading_state_set_read", { uri, isRead });
 }
 
 export function setBookmark(uri: string, isBookmarked: boolean): Promise<string | null> {
-  return invoke<string | null>("documents_set_bookmark", { uri, isBookmarked });
+  return invoke<string | null>("reading_state_set_bookmark", { uri, isBookmarked });
 }
 
 export function setScrollPosition(uri: string, position: number): Promise<void> {
-  return invoke<void>("documents_set_scroll", { uri, position });
+  return invoke<void>("reading_state_set_scroll", { uri, position });
+}
+
+export function syncReadingState(): Promise<number> {
+  return invoke<number>("reading_state_sync");
+}
+
+export interface LinkPreview {
+  url: string;
+  title: string | null;
+  description: string | null;
+  image: string | null;
+  site_name: string | null;
+}
+
+export function linkPreview(url: string): Promise<LinkPreview> {
+  return invoke<LinkPreview>("link_preview", { url });
 }
 
 export function syncActor(handleOrDid: string): Promise<number> {
@@ -222,6 +238,74 @@ export interface SubscriptionRecord {
 
 export function listSubscriptions(handleOrDid: string): Promise<SubscriptionRecord[]> {
   return invoke<SubscriptionRecord[]>("subscriptions_list", { handleOrDid });
+}
+
+export function unsubscribePublication(
+  subscriptionUri: string,
+  publicationUri: string | null
+): Promise<number> {
+  return invoke<number>("publications_unsubscribe", { subscriptionUri, publicationUri });
+}
+
+export interface BackgroundSyncReport {
+  synced: number;
+  new_count: number;
+  new_uris: string[];
+  unread: number;
+}
+
+export function backgroundSyncTick(): Promise<BackgroundSyncReport> {
+  return invoke<BackgroundSyncReport>("background_sync_tick");
+}
+
+export function unreadDocumentCount(): Promise<number> {
+  return invoke<number>("unread_document_count");
+}
+
+export function updateTrayUnread(count: number): Promise<void> {
+  return invoke<void>("update_tray_unread", { count });
+}
+
+export function showDesktopNotification(
+  id: number,
+  title: string,
+  body: string,
+  target: string,
+  subject: string | null = null
+): Promise<void> {
+  return invoke<void>("show_desktop_notification", { id, title, body, target, subject });
+}
+
+export interface RemoteImageRecord {
+  uri: string;
+  cid: string;
+  blob_mime_type: string | null;
+  blob_size: number | null;
+  created_at: string | null;
+}
+
+export function listRemoteImages(): Promise<RemoteImageRecord[]> {
+  return invoke<RemoteImageRecord[]>("images_list");
+}
+
+export function cleanupRemoteImages(): Promise<number> {
+  return invoke<number>("images_cleanup");
+}
+
+export function getLabelRules(): Promise<string[]> {
+  return invoke<string[]>("label_rules_get");
+}
+
+export function setLabelRules(labels: string[]): Promise<void> {
+  return invoke<void>("label_rules_set", { labels });
+}
+
+export function getSetting(key: string): Promise<string | null> {
+  return invoke<string | null>("settings_get", { key });
+}
+
+export function setSetting(key: string, value: string): Promise<void> {
+  return invoke<void>("settings_set", { key, value });
 }
 
 export interface ActorProfile {
