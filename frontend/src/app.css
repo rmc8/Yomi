@@ -82,7 +82,7 @@
 }
 
 .prose-yomi {
-  font-size: 16px;
+  font-size: var(--yomi-font-size, 18px);
   line-height: 1.95;
   letter-spacing: 0.01em;
 }
@@ -160,4 +160,31 @@
 .prose-yomi .code-title + pre {
   margin-top: 0;
   border-top-left-radius: 0;
+}
+
+@media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+    color: #000 !important;
+  }
+  header,
+  aside,
+  [aria-hidden="true"] {
+    display: none !important;
+  }
+  main {
+    overflow: visible !important;
+    height: auto !important;
+  }
+  article {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+  .prose-yomi a {
+    color: inherit !important;
+    text-decoration: underline !important;
+  }
 }

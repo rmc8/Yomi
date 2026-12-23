@@ -26,9 +26,10 @@
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import CompassIcon from "@lucide/svelte/icons/compass";
   import PenLineIcon from "@lucide/svelte/icons/pen-line";
+  import PrinterIcon from "@lucide/svelte/icons/printer";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import { i18n, LOCALE_OPTIONS, type Locale } from "$lib/i18n.svelte";
-  import { themeStore, type ThemeMode } from "$lib/theme.svelte";
+  import { themeStore, type FontSizeMode, type ThemeMode } from "$lib/theme.svelte";
   import {
     discoverSearch,
     fetchDiscover,
@@ -537,6 +538,16 @@
             元サイトで見る
           </Button>
         {/if}
+        <Button
+          variant="ghost"
+          size="sm"
+          class="size-8 p-0"
+          aria-label="印刷 / PDF"
+          title="印刷 / PDF"
+          onclick={() => window.print()}
+        >
+          <PrinterIcon class="size-4" />
+        </Button>
       </div>
     </header>
 
@@ -1168,6 +1179,20 @@
             <Tabs.Trigger value="system">システム</Tabs.Trigger>
             <Tabs.Trigger value="light">ライト</Tabs.Trigger>
             <Tabs.Trigger value="dark">ダーク</Tabs.Trigger>
+          </Tabs.List>
+        </Tabs.Root>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">文字サイズ</span>
+        <Tabs.Root
+          value={themeStore.fontSize}
+          onValueChange={(v) => themeStore.setFontSize(v as FontSizeMode)}
+        >
+          <Tabs.List class="grid w-full grid-cols-3">
+            <Tabs.Trigger value="sm">小</Tabs.Trigger>
+            <Tabs.Trigger value="md">標準</Tabs.Trigger>
+            <Tabs.Trigger value="lg">大</Tabs.Trigger>
           </Tabs.List>
         </Tabs.Root>
       </div>
