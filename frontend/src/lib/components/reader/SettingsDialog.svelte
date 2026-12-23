@@ -17,7 +17,6 @@
     FONT_OPTIONS,
     LABEL_MODE_OPTIONS,
     themeStore,
-    type AccentColor,
     type LabelMode,
     type ReadingFont,
     type ThemeMode
@@ -146,28 +145,32 @@
         </Tabs.Root>
       </div>
 
-      <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.accent")}</span>
-        <Select.Root
-          type="single"
-          value={themeStore.accent}
-          onValueChange={(v) => {
-            if (v) themeStore.setAccent(v as AccentColor);
-          }}
+      <div class="flex flex-col gap-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.accent")}</span>
+          <span class="text-xs text-muted-foreground">{i18n.t(`accent.${themeStore.accent}`)}</span>
+        </div>
+        <div
+          role="radiogroup"
+          aria-label={i18n.t("settings.accentAria")}
+          class="flex flex-wrap items-center gap-3 px-1 py-1"
         >
-          <Select.Trigger class="w-full" aria-label={i18n.t("settings.accentAria")}>
-            {i18n.t(`accent.${themeStore.accent}`)}
-          </Select.Trigger>
-          <Select.Content>
-            <Select.Group>
-              {#each ACCENT_OPTIONS as opt (opt.value)}
-                <Select.Item value={opt.value} label={i18n.t(`accent.${opt.value}`)}>
-                  {i18n.t(`accent.${opt.value}`)}
-                </Select.Item>
-              {/each}
-            </Select.Group>
-          </Select.Content>
-        </Select.Root>
+          {#each ACCENT_OPTIONS as opt (opt.value)}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={themeStore.accent === opt.value}
+              aria-label={i18n.t(`accent.${opt.value}`)}
+              title={i18n.t(`accent.${opt.value}`)}
+              class="size-7 rounded-full border border-black/10 shadow-sm transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-white/15 {themeStore.accent ===
+              opt.value
+                ? 'ring-2 ring-foreground/70 ring-offset-2 ring-offset-background'
+                : ''}"
+              style={`background-color: var(--accent-swatch-${opt.value})`}
+              onclick={() => themeStore.setAccent(opt.value)}
+            ></button>
+          {/each}
+        </div>
       </div>
 
       <div class="flex flex-col gap-2">

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { cn } from "#lib/utils";
   import { i18n } from "#lib/i18n.svelte";
-  import { deliveryPublications, publicationLabel } from "#lib/publication";
+  import { deliveryPublications, PDS_ONLY_URI, publicationLabel } from "#lib/publication";
   import { formatWriteDate } from "#lib/write-utils";
   import { Separator } from "#lib/components/ui/separator";
   import * as Empty from "#lib/components/ui/empty";
@@ -38,6 +38,7 @@
   const targetPublications = $derived(deliveryPublications(publications));
   const selectedPublicationLabel = $derived.by(() => {
     if (selectedPublicationUri === "all") return i18n.t("write.allPublications");
+    if (selectedPublicationUri === PDS_ONLY_URI) return i18n.t("write.pdsOnly");
     const pub = targetPublications.find((p) => p.uri === selectedPublicationUri);
     return pub ? publicationLabel(pub) : i18n.t("write.publication");
   });

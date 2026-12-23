@@ -36,6 +36,13 @@ impl DeliveryTarget {
         site_uri: Option<&str>,
         mirror_mochott: bool,
     ) -> Result<Self, AppError> {
+        if site_uri == Some(crate::auth::PDS_ONLY_SITE_URI) {
+            return Ok(Self::Standard {
+                publication_uri: None,
+                mirror_mochott: false,
+                mochott_host: false,
+            });
+        }
         if site_uri.is_some_and(is_mochott_profile_uri) {
             return Ok(Self::MochottProfile);
         }
@@ -298,6 +305,26 @@ mod tests {
                 false,
             )?,
             DeliveryTarget::MochottProfile
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn resolve_maps_pds_only_to_standard_without_mirror() -> Result<(), AppError> {
+        let db = Database::open_in_memory()?;
+        let target = DeliveryTarget::resolve(
+            &db,
+            "did:plc:test",
+            Some(crate::auth::PDS_ONLY_SITE_URI),
+            true,
+        )?;
+        assert_eq!(
+            target,
+            DeliveryTarget::Standard {
+                publication_uri: None,
+                mirror_mochott: false,
+                mochott_host: false,
+            }
         );
         Ok(())
     }

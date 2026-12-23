@@ -81,7 +81,7 @@
       {i18n.t("action.list")}
     </Button>
     <Separator orientation="vertical" class="h-4" />
-    <span class="truncate text-xs text-muted-foreground tabular-nums">
+    <span class="truncate text-xs text-reader-meta tabular-nums">
       {doc.source_domain ?? i18n.t("common.unknown")}{#if doc.content_length > 0} · {i18n.t("common.minutes", { count: estimateMinutes(doc.content_length) })}{/if}
     </span>
   </div>
@@ -185,7 +185,7 @@
   <div class="mx-auto flex max-w-[86rem] gap-10 px-10 py-14">
     <article class="flex min-w-0 max-w-5xl flex-1 flex-col gap-6">
       <div class="flex flex-col gap-3">
-        <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
+        <div class="flex flex-wrap items-center gap-2 text-xs text-reader-meta tabular-nums">
           <span>{formatDate(doc.published_at)}</span>
           {#if doc.author_handle}
             <span>·</span>
@@ -205,7 +205,7 @@
             </a>
           {/if}
           {#if doc.lang}
-            <span class="font-mono text-[11px] text-muted-foreground/80">{doc.lang}</span>
+            <span class="font-mono text-[11px] text-reader-meta">{doc.lang}</span>
           {/if}
           {#each selectedLabels as label (label)}
             <Badge variant="outline" class="rounded-md px-1.5 py-0 text-[11px]">{label}</Badge>

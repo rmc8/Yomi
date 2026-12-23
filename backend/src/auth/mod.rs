@@ -21,7 +21,7 @@ pub use mochott::{
 pub use publish::{
     create_publication, delete_document, normalize_public_timestamp, publish_document,
     update_document, upload_article_image, upload_blob, CreatePublicationInput,
-    PublishDocumentInput, PublishDocumentResult,
+    PDS_ONLY_SITE_URI, PublishDocumentInput, PublishDocumentResult,
 };
 pub use reading::{
     delete_blob_retention_record, delete_reading_state, put_reading_state, subscribe_publication,

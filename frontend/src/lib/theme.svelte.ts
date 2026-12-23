@@ -1,17 +1,30 @@
 import { browser } from "$app/env";
 
 export type ThemeMode = "system" | "light" | "dark";
-export type AccentColor = "vermilion" | "mono" | "blue" | "green" | "amber" | "rose" | "violet";
+export type AccentColor =
+  | "mono"
+  | "vermilion"
+  | "rose"
+  | "amber"
+  | "lime"
+  | "green"
+  | "teal"
+  | "blue"
+  | "indigo"
+  | "violet";
 export type ReadingFont = "noto" | "system" | "serif";
 export type LabelMode = "show" | "blur" | "hide";
 
 export const ACCENT_OPTIONS: { value: AccentColor }[] = [
-  { value: "vermilion" },
   { value: "mono" },
-  { value: "blue" },
-  { value: "green" },
-  { value: "amber" },
+  { value: "vermilion" },
   { value: "rose" },
+  { value: "amber" },
+  { value: "lime" },
+  { value: "green" },
+  { value: "teal" },
+  { value: "blue" },
+  { value: "indigo" },
   { value: "violet" }
 ];
 
@@ -36,7 +49,18 @@ const DEFAULT_FONT_SIZE = 18;
 const MIN_FONT_SIZE = 14;
 const MAX_FONT_SIZE = 24;
 
-const ACCENTS: AccentColor[] = ["vermilion", "mono", "blue", "green", "amber", "rose", "violet"];
+const ACCENTS: AccentColor[] = [
+  "mono",
+  "vermilion",
+  "rose",
+  "amber",
+  "lime",
+  "green",
+  "teal",
+  "blue",
+  "indigo",
+  "violet"
+];
 const FONTS: ReadingFont[] = ["noto", "system", "serif"];
 const LABEL_MODES: LabelMode[] = ["show", "blur", "hide"];
 

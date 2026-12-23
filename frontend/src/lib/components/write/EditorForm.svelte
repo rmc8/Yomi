@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { renderMarkdown } from "#lib/markdown";
   import { i18n } from "#lib/i18n.svelte";
-  import { publicationLabel } from "#lib/publication";
+  import { PDS_ONLY_URI, publicationLabel } from "#lib/publication";
   import { formatElapsed } from "#lib/write-utils";
   import { Badge } from "#lib/components/ui/badge";
   import { Button } from "#lib/components/ui/button";
@@ -209,7 +209,7 @@
                 <PlusIcon data-icon="inline-start" />
                 {i18n.t("write.newPublication")}
               </Button>
-              {#if !selectedPublicationIsMochott}
+              {#if !selectedPublicationIsMochott && publishPublicationUri !== PDS_ONLY_URI}
                 <Field.Field
                   orientation="horizontal"
                   class="ml-auto w-auto items-center gap-2"
@@ -382,7 +382,7 @@
           </Field.FieldGroup>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[11px] text-muted-foreground tabular-nums">
+        <div class="sticky top-0 z-10 -mx-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-y border-border/70 bg-card/95 px-5 py-2 text-[11px] text-reader-meta tabular-nums backdrop-blur-sm sm:-mx-12 sm:px-12">
           <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
             <span>{i18n.t("write.writingTime", { time: formatElapsed(writingSeconds) })}</span>
             <Field.Field orientation="horizontal" class="w-auto items-center gap-1.5">

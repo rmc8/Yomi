@@ -3,6 +3,10 @@ import {
   deliveryPublications,
   isMochottModePublication,
   isStandardPublication,
+  normalizePublicationUrl,
+  PDS_ONLY_PUBLICATION_NAME,
+  PDS_ONLY_SITE_URL,
+  PDS_ONLY_URI,
   publicationLabel
 } from "#lib/publication";
 import { createCachedImageLoader } from "#lib/image-loader";
@@ -13,6 +17,7 @@ import {
   writeMirrorPref
 } from "#lib/write-utils";
 import {
+  createPublication,
   deleteDraft,
   deleteRemoteDocument,
   formatError,
@@ -79,7 +84,11 @@ export class WriteState {
   filteredPublishedDocs = $derived(
     this.selectedPublicationUri === "all"
       ? this.publishedDocs
-      : this.publishedDocs.filter((d) => d.site_ref === this.selectedPublicationUri)
+      : this.selectedPublicationUri === PDS_ONLY_URI
+        ? this.publishedDocs.filter(
+            (d) => d.site_ref.startsWith("http://") || d.site_ref.startsWith("https://")
+          )
+        : this.publishedDocs.filter((d) => d.site_ref === this.selectedPublicationUri)
   );
 
   targetPublications = $derived(deliveryPublications(this.publications));
@@ -95,6 +104,7 @@ export class WriteState {
   );
   isReadOnly = $derived(this.readOnlyReason !== null);
   publishPublicationLabel = $derived.by(() => {
+    if (this.publishPublicationUri === PDS_ONLY_URI) return i18n.t("write.pdsOnly");
     const pub = this.targetPublications.find((p) => p.uri === this.publishPublicationUri);
     if (pub) return publicationLabel(pub);
     return this.publishPublicationUri
@@ -164,7 +174,14 @@ export class WriteState {
   loadPublishedCache = async () => {
     this.publications = await listPublications(this.activeAccountDid);
     const targets = deliveryPublications(this.publications);
-    if (!targets.some((p) => p.uri === this.publishPublicationUri)) {
+    const pdsOnlyPublication = this.publications.find(
+      (p) =>
+        isStandardPublication(p) &&
+        normalizePublicationUrl(p.url) === normalizePublicationUrl(PDS_ONLY_SITE_URL)
+    );
+    if (this.publishPublicationUri === PDS_ONLY_URI && pdsOnlyPublication) {
+      this.publishPublicationUri = pdsOnlyPublication.uri;
+    } else if (!targets.some((p) => p.uri === this.publishPublicationUri)) {
       const preferred = targets.find(isStandardPublication) ?? targets[0];
       this.publishPublicationUri = preferred?.uri ?? "";
     }
@@ -265,6 +282,8 @@ export class WriteState {
       this.scheduledAt = "";
       if (full.site_ref.startsWith("at://")) {
         this.publishPublicationUri = full.site_ref;
+      } else if (/^https?:\/\//i.test(full.site_ref)) {
+        this.publishPublicationUri = PDS_ONLY_URI;
       }
       this.title = full.title;
       if (full.canonical_url) {
@@ -461,23 +480,47 @@ export class WriteState {
     }
   };
 
+  ensurePdsOnlyPublication = async (): Promise<string> => {
+    const existing = this.publications.find(
+      (p) =>
+        isStandardPublication(p) &&
+        normalizePublicationUrl(p.url) === normalizePublicationUrl(PDS_ONLY_SITE_URL)
+    );
+    if (existing) {
+      this.publishPublicationUri = existing.uri;
+      return existing.uri;
+    }
+    const created = await createPublication({
+      url: PDS_ONLY_SITE_URL,
+      name: PDS_ONLY_PUBLICATION_NAME,
+      description: null
+    });
+    this.publications = await listPublications(this.activeAccountDid);
+    this.publishPublicationUri = created.uri;
+    return created.uri;
+  };
+
   handlePublish = async () => {
     this.checklistOpen = false;
     this.publishing = true;
     this.setStatus(null);
     const trimmedTitle = this.title.trim();
     try {
+      const isPdsOnly = this.publishPublicationUri === PDS_ONLY_URI;
+      const targetUri = isPdsOnly
+        ? await this.ensurePdsOnlyPublication()
+        : this.publishPublicationUri;
       const payload = {
         title: trimmedTitle,
         slug: this.slug.trim(),
         body_markdown: this.body,
         tags: this.allTags,
-        site_uri: this.publishPublicationUri || null,
+        site_uri: targetUri || null,
         description: this.description.trim(),
         scheduled_at: this.scheduledAt ? new Date(this.scheduledAt).toISOString() : null,
         cover_image: this.coverBlob,
         remove_cover_image: this.coverRemoving,
-        mirror_mochott: this.selectedPublicationIsMochott || this.mirrorMochott
+        mirror_mochott: !isPdsOnly && (this.selectedPublicationIsMochott || this.mirrorMochott)
       };
       if (this.editingRemoteUri) {
         const res = await updateDocument(this.editingRemoteUri, payload);

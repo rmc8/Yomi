@@ -1,4 +1,23 @@
+import { i18n } from "./i18n.svelte";
 import type { PublicationRecord } from "./api";
+
+export const PDS_ONLY_URI = "pds-only";
+export const PDS_ONLY_SITE_URL = "https://yomi.rmc-8.com";
+export const PDS_ONLY_PUBLICATION_NAME = "Yomi";
+
+const PDS_ONLY_PUBLICATION: PublicationRecord = {
+  uri: PDS_ONLY_URI,
+  author_did: "",
+  url: PDS_ONLY_SITE_URL,
+  name: "",
+  description: null,
+  show_in_discover: true,
+  synced_at: ""
+};
+
+export function isPdsOnlyPublication(pub: PublicationRecord): boolean {
+  return pub.uri === PDS_ONLY_URI;
+}
 
 const PLATFORM_BY_HOST: Record<string, string> = {
   "mochott.site": "Mochott",
@@ -39,7 +58,14 @@ export function deliveryPublications(publications: PublicationRecord[]): Publica
   const profile = publications.find(
     (p) => isMochottPublication(p) && !standardUrls.has(normalizePublicationUrl(p.url))
   );
-  return profile ? [...standards, profile] : standards;
+  const hasPdsOnlyPublication = standards.some(
+    (p) => normalizePublicationUrl(p.url) === normalizePublicationUrl(PDS_ONLY_SITE_URL)
+  );
+  return [
+    ...standards,
+    ...(profile ? [profile] : []),
+    ...(hasPdsOnlyPublication ? [] : [PDS_ONLY_PUBLICATION])
+  ];
 }
 
 /** Host-derived platform name; custom domains fall back to their host. */
@@ -57,6 +83,7 @@ export function publicationPlatform(url: string): string {
 
 /** Platform first, then publication name: e.g. `Mochott · K`, `rmc-8.com · Scriptone`. */
 export function publicationLabel(pub: PublicationRecord): string {
+  if (isPdsOnlyPublication(pub)) return i18n.t("write.pdsOnly");
   const platform = publicationPlatform(pub.url);
   const name = pub.name.trim();
   if (!platform) return name || pub.uri;

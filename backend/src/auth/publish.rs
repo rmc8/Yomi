@@ -3,6 +3,11 @@ use serde::{Deserialize, Serialize};
 use super::{extract_rkey, AuthClient, UploadedImage};
 use crate::error::AppError;
 
+/// Synthetic `site_uri` sent by the UI for website-less loose documents.
+pub const PDS_ONLY_SITE_URI: &str = "pds-only";
+/// Base URL written to `site.standard.document.site` for loose documents.
+pub const PDS_ONLY_SITE_URL: &str = "https://yomi.rmc-8.com";
+
 /// Request payload for creating a `site.standard.publication` record on a PDS.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreatePublicationInput {
@@ -138,7 +143,13 @@ fn build_document_record(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
+        .map(|s| {
+            if s == PDS_ONLY_SITE_URI {
+                PDS_ONLY_SITE_URL.to_string()
+            } else {
+                s.to_string()
+            }
+        })
         .or_else(|| {
             record
                 .get("site")
@@ -400,6 +411,15 @@ mod tests {
         assert_eq!(record["path"], "/test-post");
         assert_eq!(record["description"], "要約");
         assert_eq!(record["publishedAt"], "2026-01-01T00:00:00.000Z");
+        Ok(())
+    }
+
+    #[test]
+    fn build_document_record_should_map_pds_only_to_loose_site_url() -> Result<(), AppError> {
+        let mut input = sample_input();
+        input.site_uri = Some(PDS_ONLY_SITE_URI.to_string());
+        let record = build_document_record(&input, "2026-01-01T00:00:00.000Z", None)?;
+        assert_eq!(record["site"], PDS_ONLY_SITE_URL);
         Ok(())
     }
 
