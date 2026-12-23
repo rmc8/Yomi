@@ -72,7 +72,8 @@
   let readOnlyReason = $state<string | null>(null);
   let title = $state("");
   let slug = $state("");
-  let tagsInput = $state("");
+  let tags = $state<string[]>([]);
+  let tagInput = $state("");
   let body = $state("");
   let mode = $state<"block" | "edit" | "preview">("block");
   let saving = $state(false);
@@ -105,6 +106,9 @@
   const previewHtml = $derived(renderMarkdown(body));
 
   const charCount = $derived(body.length);
+  const allTags = $derived(
+    Array.from(new Set([...tags, tagInput.trim()].map((t) => t.trim()).filter(Boolean)))
+  );
   const isReadOnly = $derived(readOnlyReason !== null);
   const publishPublicationLabel = $derived(
     publications.find((p) => p.uri === publishPublicationUri)?.name ??
@@ -127,7 +131,7 @@
       ok: description.trim().length > 0,
       required: false
     },
-    { label: i18n.t("write.checkTags"), ok: tagsInput.trim().length > 0, required: false },
+    { label: i18n.t("write.checkTags"), ok: allTags.length > 0, required: false },
     {
       key: "schedule",
       label: i18n.t("write.checkSchedule"),
@@ -202,8 +206,36 @@
     scheduledAt = "";
     title = "";
     slug = "";
-    tagsInput = "";
+    tags = [];
+    tagInput = "";
     setStatus(null);
+  }
+
+  function addTag(raw: string) {
+    const next = raw.trim().replace(/^#+/, "").trim();
+    if (!next) return;
+    if (!tags.includes(next)) tags = [...tags, next];
+  }
+
+  function removeTag(tag: string) {
+    tags = tags.filter((t) => t !== tag);
+  }
+
+  function handleTagKeydown(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      addTag(tagInput);
+      tagInput = "";
+    } else if (event.key === "Backspace" && tagInput === "" && tags.length > 0) {
+      tags = tags.slice(0, -1);
+    }
+  }
+
+  function commitTagInput() {
+    if (!tagInput.trim()) return;
+    addTag(tagInput);
+    tagInput = "";
   }
 
   function toLocalDatetimeInput(iso: string | null): string {
@@ -237,10 +269,11 @@
     body = draft.body_markdown;
     try {
       const parsed = draft.tags_json ? JSON.parse(draft.tags_json) : [];
-      tagsInput = Array.isArray(parsed) ? parsed.join(", ") : "";
+      tags = Array.isArray(parsed) ? parsed.map(String).map((t) => t.trim()).filter(Boolean) : [];
     } catch {
-      tagsInput = "";
+      tags = [];
     }
+    tagInput = "";
     setStatus(null);
   }
 
@@ -277,10 +310,11 @@
       body = full.text_content ?? "";
       try {
         const parsed = full.tags_json ? JSON.parse(full.tags_json) : [];
-        tagsInput = Array.isArray(parsed) ? parsed.join(", ") : "";
+        tags = Array.isArray(parsed) ? parsed.map(String).map((t) => t.trim()).filter(Boolean) : [];
       } catch {
-        tagsInput = "";
+        tags = [];
       }
+      tagInput = "";
       setStatus(null);
     } catch (err) {
       setStatus(formatError(err), true);
@@ -350,10 +384,6 @@
     saving = true;
     setStatus(null);
     try {
-      const tags = tagsInput
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean);
       const saved = await saveDraft({
         id: selectedId,
         account_did: activeAccountDid,
@@ -361,7 +391,7 @@
         title: title.trim() || i18n.t("write.untitledDraft"),
         slug: slug.trim() || null,
         body_markdown: body,
-        tags_json: tags.length > 0 ? JSON.stringify(tags) : null,
+        tags_json: allTags.length > 0 ? JSON.stringify(allTags) : null,
         description: description.trim() || null,
         cover_image_json: coverBlob ? JSON.stringify(coverBlob) : null,
         scheduled_at: scheduledAt ? new Date(scheduledAt).toISOString() : null
@@ -471,15 +501,11 @@
     setStatus(null);
     const trimmedTitle = title.trim();
     try {
-      const tags = tagsInput
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean);
       const payload = {
         title: trimmedTitle,
         slug: slug.trim(),
         body_markdown: body,
-        tags,
+        tags: allTags,
         site_uri: publishPublicationUri || null,
         description: description.trim(),
         scheduled_at: scheduledAt ? new Date(scheduledAt).toISOString() : null,
@@ -720,107 +746,153 @@
           bind:value={title}
         />
 
-        <div class="flex flex-wrap items-center gap-2">
-          <Select.Root type="single" bind:value={publishPublicationUri}>
-            <Select.Trigger
-              size="sm"
-              class="w-48 text-xs"
-              aria-label={i18n.t("write.publicationAria")}
-              disabled={isReadOnly}
+        <div class="grid grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-x-4 gap-y-3 rounded-lg border border-border bg-muted/20 p-4">
+          <label for="write-publication" class="pt-1.5 text-xs font-medium text-muted-foreground">
+            {i18n.t("write.delivery")}
+          </label>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <Select.Root type="single" bind:value={publishPublicationUri}>
+              <Select.Trigger
+                id="write-publication"
+                size="sm"
+                class="w-48 text-xs"
+                aria-label={i18n.t("write.publicationAria")}
+                disabled={isReadOnly}
+              >
+                {publishPublicationLabel}
+              </Select.Trigger>
+              <Select.Content>
+                <Select.Group>
+                  {#each publications as pub (pub.uri)}
+                    <Select.Item value={pub.uri} label={pub.name}>{pub.name}</Select.Item>
+                  {/each}
+                </Select.Group>
+              </Select.Content>
+            </Select.Root>
+            <label
+              class="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
+              title={i18n.t("write.mirrorMochottHint")}
             >
-              {publishPublicationLabel}
-            </Select.Trigger>
-            <Select.Content>
-              <Select.Group>
-                {#each publications as pub (pub.uri)}
-                  <Select.Item value={pub.uri} label={pub.name}>{pub.name}</Select.Item>
-                {/each}
-              </Select.Group>
-            </Select.Content>
-          </Select.Root>
-          <label
-            class="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
-            title={i18n.t("write.mirrorMochottHint")}
-          >
+              <input
+                type="checkbox"
+                class="size-3.5 accent-primary"
+                disabled={isReadOnly}
+                checked={mirrorMochott}
+                onchange={(e) => setMirrorPref(e.currentTarget.checked)}
+              />
+              {i18n.t("write.mirrorMochott")}
+            </label>
+          </div>
+
+          <label for="write-slug" class="pt-1.5 text-xs font-medium text-muted-foreground">
+            {i18n.t("write.slug")}
+          </label>
+          <div class="flex flex-col gap-1">
+            <div class="flex items-center gap-1.5">
+              <span class="shrink-0 text-xs text-muted-foreground">/</span>
+              <Input
+                id="write-slug"
+                placeholder="my-first-post"
+                class="h-8 min-w-0 max-w-xs flex-1 text-xs"
+                autocapitalize="none"
+                autocorrect="off"
+                spellcheck={false}
+                disabled={isReadOnly}
+                bind:value={slug}
+              />
+            </div>
+            <p class="text-[11px] text-muted-foreground">{i18n.t("write.slugHint")}</p>
+          </div>
+
+          <label for="write-tags" class="pt-1.5 text-xs font-medium text-muted-foreground">
+            {i18n.t("write.tags")}
+          </label>
+          <div class="flex min-h-8 flex-wrap items-center gap-1.5 rounded-md border border-input px-2 py-1 focus-within:border-ring">
+            {#each tags as tag (tag)}
+              <span class="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-[11px] text-foreground">
+                {tag}
+                <button
+                  type="button"
+                  class="rounded-full leading-none text-muted-foreground transition-colors hover:text-destructive disabled:opacity-50"
+                  aria-label={i18n.t("write.removeTag")}
+                  title={i18n.t("write.removeTag")}
+                  disabled={isReadOnly}
+                  onclick={() => removeTag(tag)}
+                >×</button>
+              </span>
+            {/each}
             <input
-              type="checkbox"
-              class="size-3.5 accent-primary"
+              id="write-tags"
+              class="min-w-32 flex-1 bg-transparent py-0.5 text-xs text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-50"
+              placeholder={i18n.t("write.tagsPlaceholder")}
               disabled={isReadOnly}
-              checked={mirrorMochott}
-              onchange={(e) => setMirrorPref(e.currentTarget.checked)}
+              bind:value={tagInput}
+              onkeydown={handleTagKeydown}
+              onblur={commitTagInput}
             />
-            {i18n.t("write.mirrorMochott")}
+          </div>
+
+          <label for="write-description" class="pt-1.5 text-xs font-medium text-muted-foreground">
+            {i18n.t("write.description")}
           </label>
           <Input
-            placeholder={i18n.t("write.slug")}
-            class="h-8 min-w-0 flex-1 text-xs"
-            autocapitalize="none"
-            autocorrect="off"
-            spellcheck={false}
-            disabled={isReadOnly}
-            bind:value={slug}
-          />
-          <Input
-            placeholder={i18n.t("write.tags")}
-            class="h-8 min-w-0 flex-1 text-xs"
-            disabled={isReadOnly}
-            bind:value={tagsInput}
-          />
-          <span class="shrink-0 pl-1 text-xs text-muted-foreground tabular-nums">
-            {i18n.t("common.chars", { count: charCount })}
-          </span>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <Input
-            placeholder={i18n.t("write.description")}
-            class="h-8 min-w-0 flex-1 text-xs"
+            id="write-description"
+            class="h-8 min-w-0 text-xs"
             disabled={isReadOnly}
             bind:value={description}
           />
-          <label class="flex items-center gap-1.5 text-xs text-muted-foreground">
+
+          <label for="write-schedule" class="pt-1.5 text-xs font-medium text-muted-foreground">
             {i18n.t("write.schedule")}
+          </label>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
             <input
+              id="write-schedule"
               type="datetime-local"
               class="h-8 rounded-md border border-input bg-transparent px-2 text-xs text-foreground outline-none focus:border-ring disabled:opacity-50"
               disabled={isReadOnly}
               bind:value={scheduledAt}
             />
-          </label>
-          <label
-            class={cn(
-              "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border px-3 text-xs transition-colors hover:bg-accent",
-              (uploadingCover || isReadOnly) && "pointer-events-none opacity-50"
-            )}
-          >
-            {uploadingCover ? "..." : i18n.t("write.cover")}
-            <input
-              type="file"
-              accept="image/*"
-              class="hidden"
-              disabled={uploadingCover || isReadOnly}
-              onchange={handleCoverFile}
-            />
-          </label>
-          {#if displayedCoverUrl || coverBlob}
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              class="h-8 text-xs"
-              disabled={isReadOnly}
-              onclick={handleRemoveCover}
+            {#if scheduledAt}
+              <span class="text-[11px] text-muted-foreground">{i18n.t("write.scheduleNotice")}</span>
+            {/if}
+          </div>
+
+          <span class="pt-1.5 text-xs font-medium text-muted-foreground">
+            {i18n.t("write.cover")}
+          </span>
+          <div class="flex flex-wrap items-center gap-2">
+            <label
+              class={cn(
+                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border px-3 text-xs transition-colors hover:bg-accent",
+                (uploadingCover || isReadOnly) && "pointer-events-none opacity-50"
+              )}
             >
-              {i18n.t("write.removeCover")}
-            </Button>
-          {/if}
+              {uploadingCover ? "..." : i18n.t("write.chooseCover")}
+              <input
+                type="file"
+                accept="image/*"
+                class="hidden"
+                disabled={uploadingCover || isReadOnly}
+                onchange={handleCoverFile}
+              />
+            </label>
+            {#if displayedCoverUrl || coverBlob}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                class="h-8 text-xs"
+                disabled={isReadOnly}
+                onclick={handleRemoveCover}
+              >
+                {i18n.t("write.removeCover")}
+              </Button>
+            {/if}
+          </div>
         </div>
 
-        {#if scheduledAt}
-          <p class="text-xs text-muted-foreground">{i18n.t("write.scheduleNotice")}</p>
-        {/if}
-
-        <div class="flex flex-wrap items-center gap-3 text-xs text-muted-foreground tabular-nums">
+        <div class="flex flex-wrap items-center gap-4 text-xs text-muted-foreground tabular-nums">
           <span>{i18n.t("write.writingTime", { time: formatElapsed(writingSeconds) })}</span>
           <label class="flex items-center gap-1.5">
             {i18n.t("write.wordGoal")}

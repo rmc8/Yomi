@@ -21,15 +21,8 @@
   import CodeIcon from "@lucide/svelte/icons/code";
   import MinusIcon from "@lucide/svelte/icons/minus";
   import TextIcon from "@lucide/svelte/icons/type";
-  import BoldIcon from "@lucide/svelte/icons/bold";
-  import ItalicIcon from "@lucide/svelte/icons/italic";
-  import StrikethroughIcon from "@lucide/svelte/icons/strikethrough";
-  import UnderlineIcon from "@lucide/svelte/icons/underline";
-  import InlineCodeIcon from "@lucide/svelte/icons/square-code";
   import TableIcon from "@lucide/svelte/icons/table";
   import ListChecksIcon from "@lucide/svelte/icons/list-checks";
-  import Undo2Icon from "@lucide/svelte/icons/undo-2";
-  import Redo2Icon from "@lucide/svelte/icons/redo-2";
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
 
   interface Props {
@@ -441,13 +434,6 @@
     command(editor);
   }
 
-  function tbBtn(active: boolean): string {
-    return cn(
-      "flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
-      active && "bg-accent text-accent-foreground"
-    );
-  }
-
   const CODE_LANGUAGES = [
     "", "bash", "c", "cpp", "csharp", "css", "diff", "dockerfile", "go", "graphql",
     "html", "java", "javascript", "json", "kotlin", "markdown", "nginx", "php",
@@ -487,96 +473,21 @@
     }
   }}
 >
-  <div
-    class="sticky top-0 z-30 mb-2 flex flex-wrap items-center gap-0.5 rounded-md border border-border bg-background/95 px-1 py-1 backdrop-blur-sm"
-    role="toolbar"
-    aria-label={i18n.t("editor.toolbar")}
-  >
-    <button type="button" class={tbBtn(isActive("bold"))} title={i18n.t("editor.bold")} aria-label={i18n.t("editor.bold")}
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().toggleBold().run()); }}>
-      <BoldIcon class="size-3.5" />
-    </button>
-    <button type="button" class={tbBtn(isActive("italic"))} title={i18n.t("editor.italic")} aria-label={i18n.t("editor.italic")}
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().toggleItalic().run()); }}>
-      <ItalicIcon class="size-3.5" />
-    </button>
-    <button type="button" class={tbBtn(isActive("strike"))} title={i18n.t("editor.strike")} aria-label={i18n.t("editor.strike")}
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().toggleStrike().run()); }}>
-      <StrikethroughIcon class="size-3.5" />
-    </button>
-    <button type="button" class={tbBtn(isActive("underline"))} title={i18n.t("editor.underline")} aria-label={i18n.t("editor.underline")}
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().toggleUnderline().run()); }}>
-      <UnderlineIcon class="size-3.5" />
-    </button>
-    <button type="button" class={tbBtn(isActive("code"))} title={i18n.t("editor.inlineCode")} aria-label={i18n.t("editor.inlineCode")}
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().toggleCode().run()); }}>
-      <InlineCodeIcon class="size-3.5" />
-    </button>
-    <span class="mx-1 h-4 w-px bg-border"></span>
-    <button type="button" class={tbBtn(isActive("heading", { level: 1 }))} title="H1"
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().toggleHeading({ level: 1 }).run()); }}>
-      <Heading1Icon class="size-3.5" />
-    </button>
-    <button type="button" class={tbBtn(isActive("heading", { level: 2 }))} title="H2"
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().toggleHeading({ level: 2 }).run()); }}>
-      <Heading2Icon class="size-3.5" />
-    </button>
-    <button type="button" class={tbBtn(isActive("heading", { level: 3 }))} title="H3"
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().toggleHeading({ level: 3 }).run()); }}>
-      <Heading3Icon class="size-3.5" />
-    </button>
-    <span class="mx-1 h-4 w-px bg-border"></span>
-    <button type="button" class={tbBtn(isActive("bulletList"))} title={i18n.t("block.bulletList.label")}
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().toggleBulletList().run()); }}>
-      <ListIcon class="size-3.5" />
-    </button>
-    <button type="button" class={tbBtn(isActive("orderedList"))} title={i18n.t("block.orderedList.label")}
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().toggleOrderedList().run()); }}>
-      <ListOrderedIcon class="size-3.5" />
-    </button>
-    <button type="button" class={tbBtn(isActive("taskList"))} title={i18n.t("block.taskList.label")}
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().toggleTaskList().run()); }}>
-      <ListChecksIcon class="size-3.5" />
-    </button>
-    <button type="button" class={tbBtn(isActive("blockquote"))} title={i18n.t("block.blockquote.label")}
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().toggleBlockquote().run()); }}>
-      <QuoteIcon class="size-3.5" />
-    </button>
-    <button type="button" class={tbBtn(isActive("codeBlock"))} title={i18n.t("block.codeBlock.label")}
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().toggleCodeBlock().run()); }}>
-      <CodeIcon class="size-3.5" />
-    </button>
-    {#if isActive("codeBlock")}
+  {#if isActive("codeBlock")}
+    <div class="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+      <label for="rich-editor-code-lang">{i18n.t("editor.codeLanguage")}</label>
       <select
-        class="ml-0.5 h-6 rounded border border-input bg-transparent px-1 text-[11px] text-foreground outline-none focus:border-ring"
+        id="rich-editor-code-lang"
+        class="h-6 rounded border border-input bg-transparent px-1 text-[11px] text-foreground outline-none focus:border-ring"
         value={currentCodeLanguage()}
-        aria-label={i18n.t("editor.codeLanguage")}
-        title={i18n.t("editor.codeLanguage")}
         onchange={setCodeLanguage}
       >
         {#each CODE_LANGUAGES as lang (lang)}
           <option value={lang}>{lang || i18n.t("editor.codeLanguageAuto")}</option>
         {/each}
       </select>
-    {/if}
-    <button type="button" class={tbBtn(isActive("table"))} title={i18n.t("block.table.label")}
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()); }}>
-      <TableIcon class="size-3.5" />
-    </button>
-    <button type="button" class={tbBtn(false)} title={i18n.t("block.linkCard.label")}
-      onmousedown={(e) => { e.preventDefault(); void openUrlPrompt("card"); }}>
-      <ExternalLinkIcon class="size-3.5" />
-    </button>
-    <span class="mx-1 h-4 w-px bg-border"></span>
-    <button type="button" class={tbBtn(false)} title={i18n.t("editor.undo")} aria-label={i18n.t("editor.undo")}
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().undo().run()); }}>
-      <Undo2Icon class="size-3.5" />
-    </button>
-    <button type="button" class={tbBtn(false)} title={i18n.t("editor.redo")} aria-label={i18n.t("editor.redo")}
-      onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().redo().run()); }}>
-      <Redo2Icon class="size-3.5" />
-    </button>
-  </div>
+    </div>
+  {/if}
 
   {#if isActive("table")}
     <div class="mb-2 flex flex-wrap items-center gap-1 rounded-md border border-border bg-muted/40 px-1.5 py-1 text-[11px]">
@@ -591,12 +502,33 @@
   {/if}
 
   {#if !value.trim()}
-    <p class="pointer-events-none absolute top-10 left-0 text-sm text-muted-foreground/70">
-      {i18n.t("editor.bodyPlaceholder")}
-    </p>
+    <div class="pointer-events-none absolute inset-x-0 top-14 flex flex-col items-center gap-3 px-4 text-center">
+      <p class="text-sm text-muted-foreground">{i18n.t("editor.bodyPlaceholder")}</p>
+      <div class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-muted-foreground/80">
+        <span class="inline-flex items-center gap-1.5">
+          <kbd class="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted px-1.5 font-mono text-[11px] text-foreground">/</kbd>
+          {i18n.t("editor.hintSlash")}
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <ImageIcon class="size-3.5" />
+          {i18n.t("editor.hintDrop")}
+        </span>
+      </div>
+    </div>
   {/if}
 
   <div bind:this={element} class="min-h-[28rem] w-full"></div>
+
+  <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/60 pt-2 text-[11px] text-muted-foreground/70">
+    <span class="inline-flex items-center gap-1.5">
+      <kbd class="inline-flex h-4 min-w-4 items-center justify-center rounded border border-border bg-muted px-1 font-mono text-[10px] text-foreground">/</kbd>
+      {i18n.t("editor.hintSlash")}
+    </span>
+    <span class="inline-flex items-center gap-1.5">
+      <ImageIcon class="size-3" />
+      {i18n.t("editor.hintDrop")}
+    </span>
+  </div>
 
   {#if dragActive || uploading}
     <div
