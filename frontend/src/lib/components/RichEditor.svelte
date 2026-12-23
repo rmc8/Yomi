@@ -2,11 +2,15 @@
   import { onDestroy, onMount } from "svelte";
   import { Editor } from "@tiptap/core";
   import StarterKit from "@tiptap/starter-kit";
+  import Image from "@tiptap/extension-image";
+  import Link from "@tiptap/extension-link";
   import { Markdown } from "tiptap-markdown";
   import { cn } from "$lib/utils";
   import Heading1Icon from "@lucide/svelte/icons/heading-1";
   import Heading2Icon from "@lucide/svelte/icons/heading-2";
   import Heading3Icon from "@lucide/svelte/icons/heading-3";
+  import ImageIcon from "@lucide/svelte/icons/image";
+  import LinkIcon from "@lucide/svelte/icons/link";
   import ListIcon from "@lucide/svelte/icons/list";
   import ListOrderedIcon from "@lucide/svelte/icons/list-ordered";
   import QuoteIcon from "@lucide/svelte/icons/quote";
@@ -92,6 +96,36 @@
       keywords: ["code", "pre", "コード"],
       icon: CodeIcon,
       action: (ed) => ed.chain().focus().toggleCodeBlock().run()
+    },
+    {
+      id: "image",
+      label: "画像",
+      description: "URL から画像を挿入",
+      keywords: ["image", "img", "photo", "画像"],
+      icon: ImageIcon,
+      action: (ed) => {
+        const url = window.prompt("画像の URL を入力してください");
+        if (url && url.trim()) {
+          ed.chain().focus().setImage({ src: url.trim() }).run();
+        }
+      }
+    },
+    {
+      id: "link",
+      label: "リンク",
+      description: "URL リンクを挿入",
+      keywords: ["link", "url", "card", "リンク"],
+      icon: LinkIcon,
+      action: (ed) => {
+        const url = window.prompt("リンク先の URL を入力してください");
+        if (url && url.trim()) {
+          const clean = url.trim();
+          ed.chain()
+            .focus()
+            .insertContent(`<a href="${clean}">${clean}</a>`)
+            .run();
+        }
+      }
     },
     {
       id: "divider",
@@ -191,7 +225,12 @@
     lastEmitted = value;
     editor = new Editor({
       element,
-      extensions: [StarterKit, Markdown],
+      extensions: [
+        StarterKit,
+        Image.configure({ inline: false }),
+        Link.configure({ openOnClick: false, autolink: true }),
+        Markdown
+      ],
       content: value,
       editorProps: {
         attributes: {

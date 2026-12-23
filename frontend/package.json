@@ -19,6 +19,8 @@
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "@tiptap/core": "^3.35.3",
+    "@tiptap/extension-image": "^3.35.3",
+    "@tiptap/extension-link": "^3.35.3",
     "@tiptap/pm": "^3.35.3",
     "@tiptap/starter-kit": "^3.35.3",
     "clsx": "^2.1.1",

@@ -354,8 +354,8 @@
                   <span class="truncate text-sm font-medium">
                     {doc.title || "無題の記事"}
                   </span>
-                  <span class="text-[11px] text-muted-foreground tabular-nums">
-                    {formatDate(doc.published_at)}
+                  <span class="truncate text-[11px] text-muted-foreground tabular-nums">
+                    {formatDate(doc.published_at)}{doc.source_domain ? ` · ${doc.source_domain}` : ""}
                   </span>
                 </button>
               </li>
