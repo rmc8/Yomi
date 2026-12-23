@@ -1,0 +1,257 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { marked } from "marked";
+  import DOMPurify from "dompurify";
+  import { cn } from "$lib/utils";
+  import { Button } from "$lib/components/ui/button";
+  import { Input } from "$lib/components/ui/input";
+  import { Separator } from "$lib/components/ui/separator";
+  import * as Tabs from "$lib/components/ui/tabs";
+  import MarkdownEditor from "$lib/components/MarkdownEditor.svelte";
+  import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
+  import PlusIcon from "@lucide/svelte/icons/plus";
+  import SaveIcon from "@lucide/svelte/icons/save";
+  import Trash2Icon from "@lucide/svelte/icons/trash-2";
+  import {
+    deleteDraft,
+    formatError,
+    listAccounts,
+    listDrafts,
+    saveDraft
+  } from "$lib/api";
+  import type { AccountSummary, DraftRecord } from "$lib/types";
+
+  let drafts = $state<DraftRecord[]>([]);
+  let accounts = $state<AccountSummary[]>([]);
+  let selectedId = $state<string | null>(null);
+  let title = $state("");
+  let slug = $state("");
+  let tagsInput = $state("");
+  let body = $state("");
+  let mode = $state<"edit" | "preview">("edit");
+  let saving = $state(false);
+  let statusMessage = $state<string | null>(null);
+
+  const activeAccountDid = $derived(
+    (accounts.find((a) => a.is_active) ?? accounts[0])?.did ?? "local"
+  );
+
+  const previewHtml = $derived(
+    DOMPurify.sanitize(marked.parse(body, { async: false, breaks: true }))
+  );
+
+  const charCount = $derived(body.length);
+
+  async function refreshDrafts() {
+    try {
+      drafts = await listDrafts();
+    } catch (err) {
+      statusMessage = formatError(err);
+    }
+  }
+
+  function startNewDraft() {
+    selectedId = null;
+    title = "";
+    slug = "";
+    tagsInput = "";
+    body = "";
+    statusMessage = null;
+  }
+
+  function openDraft(draft: DraftRecord) {
+    selectedId = draft.id;
+    title = draft.title;
+    slug = draft.slug ?? "";
+    body = draft.body_markdown;
+    try {
+      const parsed = draft.tags_json ? JSON.parse(draft.tags_json) : [];
+      tagsInput = Array.isArray(parsed) ? parsed.join(", ") : "";
+    } catch {
+      tagsInput = "";
+    }
+    statusMessage = null;
+  }
+
+  async function handleSave() {
+    saving = true;
+    statusMessage = null;
+    try {
+      const tags = tagsInput
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const saved = await saveDraft({
+        id: selectedId,
+        account_did: activeAccountDid,
+        title: title.trim() || "無題の下書き",
+        slug: slug.trim() || null,
+        body_markdown: body,
+        tags_json: tags.length > 0 ? JSON.stringify(tags) : null
+      });
+      selectedId = saved.id;
+      title = saved.title;
+      statusMessage = "下書きを保存しました";
+      await refreshDrafts();
+    } catch (err) {
+      statusMessage = formatError(err);
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function handleDelete() {
+    if (!selectedId) return;
+    try {
+      await deleteDraft(selectedId);
+      startNewDraft();
+      statusMessage = "下書きを削除しました";
+      await refreshDrafts();
+    } catch (err) {
+      statusMessage = formatError(err);
+    }
+  }
+
+  function formatDate(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString("ja-JP", {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  }
+
+  onMount(async () => {
+    try {
+      accounts = await listAccounts();
+    } catch {
+      accounts = [];
+    }
+    await refreshDrafts();
+  });
+</script>
+
+<div class="flex h-screen flex-col overflow-hidden bg-background text-foreground">
+  <header class="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border px-6">
+    <div class="flex items-center gap-3">
+      <Button variant="ghost" size="sm" href="/">
+        <ArrowLeftIcon data-icon="inline-start" />
+        一覧
+      </Button>
+      <Separator orientation="vertical" class="h-4" />
+      <span class="text-sm font-medium tracking-tight">下書きエディタ</span>
+    </div>
+
+    <div class="flex items-center gap-3">
+      <Tabs.Root bind:value={mode}>
+        <Tabs.List>
+          <Tabs.Trigger value="edit">Markdown</Tabs.Trigger>
+          <Tabs.Trigger value="preview">プレビュー</Tabs.Trigger>
+        </Tabs.List>
+      </Tabs.Root>
+
+      <Button variant="outline" size="sm" onclick={startNewDraft}>
+        <PlusIcon data-icon="inline-start" />
+        新規
+      </Button>
+
+      {#if selectedId}
+        <Button variant="outline" size="sm" onclick={() => void handleDelete()}>
+          <Trash2Icon data-icon="inline-start" />
+          削除
+        </Button>
+      {/if}
+
+      <Button size="sm" disabled={saving} onclick={() => void handleSave()}>
+        <SaveIcon data-icon="inline-start" />
+        {saving ? "保存中..." : "保存"}
+      </Button>
+    </div>
+  </header>
+
+  <div class="flex min-h-0 flex-1 overflow-hidden">
+    <!-- Draft List -->
+    <aside class="flex w-64 shrink-0 flex-col border-r border-border bg-card">
+      <div class="flex items-center justify-between px-4 py-3 text-xs text-muted-foreground">
+        <span>下書き一覧</span>
+        <span class="tabular-nums">{drafts.length} 件</span>
+      </div>
+      <Separator />
+      <div class="flex-1 overflow-y-auto">
+        {#if drafts.length === 0}
+          <p class="p-4 text-xs text-muted-foreground">まだ下書きがありません</p>
+        {:else}
+          <ul class="flex flex-col divide-y divide-border">
+            {#each drafts as draft (draft.id)}
+              <li>
+                <button
+                  type="button"
+                  class={cn(
+                    "flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-accent/60",
+                    selectedId === draft.id && "bg-accent"
+                  )}
+                  onclick={() => openDraft(draft)}
+                >
+                  <span class="truncate text-sm font-medium">
+                    {draft.title || "無題の下書き"}
+                  </span>
+                  <span class="text-[11px] text-muted-foreground tabular-nums">
+                    {formatDate(draft.updated_at)}
+                  </span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    </aside>
+
+    <!-- Editor / Preview -->
+    <main class="flex min-w-0 flex-1 flex-col overflow-y-auto">
+      <div class="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-10 py-8">
+        <Input
+          placeholder="記事タイトル"
+          class="h-12 border-0 bg-transparent px-0 text-2xl font-medium shadow-none focus-visible:ring-0"
+          bind:value={title}
+        />
+
+        <div class="flex flex-wrap items-center gap-2">
+          <Input
+            placeholder="スラッグ (例: my-first-post)"
+            class="h-8 max-w-xs text-xs"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck={false}
+            bind:value={slug}
+          />
+          <Input
+            placeholder="タグ (カンマ区切り)"
+            class="h-8 max-w-xs text-xs"
+            bind:value={tagsInput}
+          />
+          <span class="ml-auto text-xs text-muted-foreground tabular-nums">
+            {charCount} 文字
+          </span>
+        </div>
+
+        {#if statusMessage}
+          <p class="text-xs text-muted-foreground">{statusMessage}</p>
+        {/if}
+
+        <Separator />
+
+        {#if mode === "edit"}
+          <div class="min-h-[420px] flex-1">
+            <MarkdownEditor bind:value={body} />
+          </div>
+        {:else}
+          <div class="prose-yomi min-h-[420px] flex-1 py-2">
+            {@html previewHtml}
+          </div>
+        {/if}
+      </div>
+    </main>
+  </div>
+</div>

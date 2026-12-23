@@ -25,6 +25,7 @@
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import CompassIcon from "@lucide/svelte/icons/compass";
+  import PenLineIcon from "@lucide/svelte/icons/pen-line";
   import {
     discoverSearch,
     fetchDiscover,
@@ -699,6 +700,10 @@
         >
           <CompassIcon data-icon="inline-start" />
           {fetchingDiscover ? "取得中..." : "新着を取得"}
+        </Button>
+        <Button variant="outline" size="sm" href="/write">
+          <PenLineIcon data-icon="inline-start" />
+          書く
         </Button>
         <Button variant="outline" size="sm" onclick={() => (syncDialogOpen = true)}>
           <SearchIcon data-icon="inline-start" />
