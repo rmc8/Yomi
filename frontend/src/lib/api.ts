@@ -142,3 +142,7 @@ export interface PublicationRecord {
 export function listPublications(authorDid: string): Promise<PublicationRecord[]> {
   return invoke<PublicationRecord[]>("publications_list", { authorDid });
 }
+
+export function subscribePublication(publicationUri: string): Promise<PublishDocumentResult> {
+  return invoke<PublishDocumentResult>("publications_subscribe", { publicationUri });
+}

@@ -13,20 +13,44 @@
     formatError,
     listDocuments,
     listPublications,
+    subscribePublication,
     syncActor,
     type PublicationRecord
   } from "$lib/api";
   import type { DocumentRecord } from "$lib/types";
 
+  const PAGE_SIZE = 20;
   const did = $derived(decodeURIComponent(page.params.did ?? ""));
 
   let publications = $state<PublicationRecord[]>([]);
   let documents = $state<DocumentRecord[]>([]);
+  let subscribedUris = $state<string[]>([]);
+  let subscribingUri = $state<string | null>(null);
+  let currentPage = $state(1);
   let loading = $state(true);
   let syncing = $state(false);
   let statusMessage = $state<string | null>(null);
 
   const handle = $derived(documents.find((d) => d.author_handle)?.author_handle ?? null);
+  const totalPages = $derived(Math.max(1, Math.ceil(documents.length / PAGE_SIZE)));
+  const pagedDocuments = $derived(
+    documents.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+  );
+
+  async function handleSubscribe(pubUri: string) {
+    subscribingUri = pubUri;
+    statusMessage = null;
+    try {
+      await subscribePublication(pubUri);
+      if (!subscribedUris.includes(pubUri)) {
+        subscribedUris = [...subscribedUris, pubUri];
+      }
+    } catch (err) {
+      statusMessage = `購読に失敗しました: ${formatError(err)}`;
+    } finally {
+      subscribingUri = null;
+    }
+  }
 
   async function loadAuthor(syncRemote = false) {
     if (!did) return;
@@ -48,6 +72,7 @@
       ]);
       publications = pubs;
       documents = docs;
+      currentPage = 1;
     } catch (err) {
       statusMessage = formatError(err);
     } finally {
@@ -135,13 +160,28 @@
                 {#if pub.description}
                   <p class="line-clamp-2 text-xs text-muted-foreground">{pub.description}</p>
                 {/if}
-                <button
-                  type="button"
-                  class="mt-1 w-fit text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                  onclick={() => void openUrl(pub.url)}
-                >
-                  {pub.url}
-                </button>
+                <div class="mt-1 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    class="truncate text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                    onclick={() => void openUrl(pub.url)}
+                  >
+                    {pub.url}
+                  </button>
+                  <Button
+                    variant={subscribedUris.includes(pub.uri) ? "secondary" : "default"}
+                    size="sm"
+                    class="h-7 shrink-0 px-2.5 text-xs"
+                    disabled={subscribingUri === pub.uri || subscribedUris.includes(pub.uri)}
+                    onclick={() => void handleSubscribe(pub.uri)}
+                  >
+                    {subscribedUris.includes(pub.uri)
+                      ? "購読済み"
+                      : subscribingUri === pub.uri
+                        ? "処理中..."
+                        : "購読"}
+                  </Button>
+                </div>
               </div>
             {/each}
           </div>
@@ -165,7 +205,7 @@
           </p>
         {:else}
           <ul class="flex flex-col divide-y divide-border border-t border-b border-border">
-            {#each documents as doc (doc.uri)}
+            {#each pagedDocuments as doc (doc.uri)}
               <li class="flex flex-col gap-1 py-4">
                 <div class="flex items-baseline justify-between gap-4">
                   <span class="text-base font-medium">{doc.title || "無題の記事"}</span>
@@ -195,6 +235,29 @@
               </li>
             {/each}
           </ul>
+          {#if totalPages > 1}
+            <div class="flex items-center justify-between pt-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={currentPage <= 1}
+                onclick={() => (currentPage = Math.max(1, currentPage - 1))}
+              >
+                前へ
+              </Button>
+              <span class="text-xs text-muted-foreground tabular-nums">
+                {currentPage} / {totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={currentPage >= totalPages}
+                onclick={() => (currentPage = Math.min(totalPages, currentPage + 1))}
+              >
+                次へ
+              </Button>
+            </div>
+          {/if}
         {/if}
       </section>
     </div>

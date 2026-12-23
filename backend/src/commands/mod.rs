@@ -378,6 +378,36 @@ pub fn publications_list(
     db.list_publications(&author_did)
 }
 
+/// Subscribes to a `site.standard.publication` via `site.standard.graph.subscription`.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if no active account or stored session is found, or
+/// [`AppError::Network`] if the request fails.
+#[tauri::command]
+pub async fn publications_subscribe(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    publication_uri: String,
+) -> Result<crate::auth::PublishDocumentResult, AppError> {
+    let accounts = db.list_accounts()?;
+    let active = accounts
+        .into_iter()
+        .find(|a| a.is_active)
+        .ok_or_else(|| AppError::NotFound("ログイン中のアカウントがありません".to_string()))?;
+    let fallback_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| AppError::Io(err.to_string()))?
+        .join("sessions");
+    let session = crate::auth::session_store::load_session(&active.did, &fallback_dir)?
+        .ok_or_else(|| {
+            AppError::NotFound("保存されたセッションがありません。再ログインしてください".to_string())
+        })?;
+    crate::auth::subscribe_publication(&http, &session, &publication_uri).await
+}
+
 /// Deletes a `site.standard.document` record from the active account's PDS.
 ///
 /// # Errors

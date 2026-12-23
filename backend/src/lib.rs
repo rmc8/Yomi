@@ -60,6 +60,7 @@ pub fn run() {
             commands::documents_update,
             commands::documents_delete_remote,
             commands::publications_list,
+            commands::publications_subscribe,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -300,3 +300,46 @@ pub async fn delete_document(
 
     Ok(())
 }
+
+/// Subscribes to a `site.standard.publication` by creating a `site.standard.graph.subscription`
+/// record on the active account's PDS.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the PDS rejects the request or cannot be reached.
+pub async fn subscribe_publication(
+    client: &reqwest::Client,
+    session: &StoredSession,
+    publication_uri: &str,
+) -> Result<PublishDocumentResult, AppError> {
+    let record = serde_json::json!({
+        "$type": "site.standard.graph.subscription",
+        "publication": publication_uri,
+    });
+    let url = format!(
+        "{}/xrpc/com.atproto.repo.createRecord",
+        session.pds_url.trim_end_matches('/')
+    );
+    let resp: CreateRecordResponse = client
+        .post(url)
+        .bearer_auth(&session.access_jwt)
+        .json(&CreateRecordRequest {
+            repo: &session.did,
+            collection: "site.standard.graph.subscription",
+            rkey: None,
+            record,
+        })
+        .send()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .json()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?;
+
+    Ok(PublishDocumentResult {
+        uri: resp.uri,
+        cid: resp.cid,
+    })
+}
