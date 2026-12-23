@@ -13,6 +13,7 @@
   import * as AlertDialog from "$lib/components/ui/alert-dialog";
   import * as Dialog from "$lib/components/ui/dialog";
   import * as Empty from "$lib/components/ui/empty";
+  import * as Select from "$lib/components/ui/select";
   import * as Tabs from "$lib/components/ui/tabs";
   import SearchIcon from "@lucide/svelte/icons/search";
   import BookmarkIcon from "@lucide/svelte/icons/bookmark";
@@ -89,6 +90,21 @@
   let readerPane: HTMLElement | undefined = $state();
   let scrollProgress = $state(0);
   let scrollTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const LANG_OPTIONS = [
+    { value: "all", label: "すべての言語" },
+    { value: "ja", label: "日本語 (JA)" },
+    { value: "en", label: "English (EN)" },
+    { value: "ko", label: "한국어 (KO)" },
+    { value: "es", label: "Español (ES)" },
+    { value: "pt", label: "Português (PT)" },
+    { value: "fr", label: "Français (FR)" },
+    { value: "de", label: "Deutsch (DE)" }
+  ];
+
+  const langLabel = $derived(
+    LANG_OPTIONS.find((opt) => opt.value === langFilter)?.label ?? "すべての言語"
+  );
 
   const selectedDoc = $derived(
     documents.find((d) => d.uri === selectedUri) ?? null
@@ -627,21 +643,24 @@
           </div>
 
           <div class="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
-            <select
-              aria-label="言語フィルター"
-              class="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+            <Select.Root
+              type="single"
               bind:value={langFilter}
-              onchange={() => void refreshList()}
+              onValueChange={() => void refreshList()}
             >
-              <option value="all">すべての言語</option>
-              <option value="ja">日本語 (JA)</option>
-              <option value="en">English (EN)</option>
-              <option value="ko">한국어 (KO)</option>
-              <option value="es">Español (ES)</option>
-              <option value="pt">Português (PT)</option>
-              <option value="fr">Français (FR)</option>
-              <option value="de">Deutsch (DE)</option>
-            </select>
+              <Select.Trigger size="sm" class="w-40" aria-label="言語フィルター">
+                {langLabel}
+              </Select.Trigger>
+              <Select.Content>
+                <Select.Group>
+                  {#each LANG_OPTIONS as opt (opt.value)}
+                    <Select.Item value={opt.value} label={opt.label}>
+                      {opt.label}
+                    </Select.Item>
+                  {/each}
+                </Select.Group>
+              </Select.Content>
+            </Select.Root>
             <form
               class="flex w-full max-w-xs items-center gap-2 sm:w-64"
               onsubmit={(e) => {
