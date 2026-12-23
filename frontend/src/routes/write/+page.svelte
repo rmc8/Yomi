@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { convertFileSrc } from "@tauri-apps/api/core";
   import { renderMarkdown } from "#lib/markdown";
   import { i18n } from "#lib/i18n.svelte";
   import { cn } from "#lib/utils";
@@ -19,7 +20,9 @@
   import SendIcon from "@lucide/svelte/icons/send";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import ImageIcon from "@lucide/svelte/icons/image";
+  import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import {
+    cacheImage,
     deleteDraft,
     deleteRemoteDocument,
     formatError,
@@ -53,6 +56,9 @@
   let coverImageUrl = $state<string | null>(null);
   let coverBlob = $state<unknown | null>(null);
   let coverPreviewUrl = $state<string | null>(null);
+  let coverAssetUrl = $state<string | null>(null);
+  let coverAssetLoading = $state(false);
+  let coverAssetError = $state(false);
   let coverRemoving = $state(false);
   let uploadingCover = $state(false);
   let mirrorMochott = $state<boolean>(readMirrorPref());
@@ -119,8 +125,38 @@
     return publishPublicationUri ? i18n.t("write.publication") : i18n.t("write.selectPublication");
   });
   const displayedCoverUrl = $derived(
-    coverPreviewUrl ?? (coverRemoving ? null : coverImageUrl)
+    coverPreviewUrl ?? (coverRemoving ? null : coverAssetUrl)
   );
+  const hasCover = $derived(
+    Boolean(coverPreviewUrl || coverBlob || (!coverRemoving && coverImageUrl))
+  );
+  const showCoverPlaceholder = $derived(
+    !displayedCoverUrl && !coverRemoving && Boolean(coverAssetLoading || coverAssetError)
+  );
+
+  $effect(() => {
+    const url = coverImageUrl;
+    coverAssetUrl = null;
+    coverAssetError = false;
+    coverAssetLoading = false;
+    if (!url) return;
+    let cancelled = false;
+    coverAssetLoading = true;
+    void cacheImage(url)
+      .then((path) => {
+        if (cancelled) return;
+        coverAssetUrl = convertFileSrc(path);
+      })
+      .catch(() => {
+        if (!cancelled) coverAssetError = true;
+      })
+      .finally(() => {
+        if (!cancelled) coverAssetLoading = false;
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
   const checklist = $derived([
     // Schedule is still an immediate publish with a custom timestamp (see scheduleNotice).
     { label: i18n.t("write.checkTitle"), ok: title.trim().length > 0, required: true },
@@ -739,10 +775,30 @@
         {#if displayedCoverUrl}
           <img
             src={displayedCoverUrl}
-            alt={title}
-            class="aspect-[1.91/1] w-full rounded-lg object-cover"
+            alt={title || i18n.t("write.cover")}
+            class="aspect-[1.91/1] max-h-80 w-full rounded-lg border border-border object-cover"
             loading="lazy"
+            onerror={() => {
+              if (coverPreviewUrl) {
+                URL.revokeObjectURL(coverPreviewUrl);
+                coverPreviewUrl = null;
+              }
+              coverAssetUrl = null;
+              coverAssetError = true;
+            }}
           />
+        {:else if showCoverPlaceholder}
+          <div
+            class="flex h-40 w-full flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-border bg-muted/20 text-xs text-muted-foreground"
+          >
+            {#if coverAssetLoading}
+              <LoaderCircleIcon class="size-5 animate-spin" />
+              <span>{i18n.t("write.coverLoading")}</span>
+            {:else}
+              <ImageIcon class="size-5" />
+              <span>{i18n.t("write.coverLoadFailed")}</span>
+            {/if}
+          </div>
         {/if}
 
         <Input
@@ -886,7 +942,7 @@
                 onchange={handleCoverFile}
               />
             </label>
-            {#if displayedCoverUrl || coverBlob}
+            {#if hasCover}
               <Button
                 type="button"
                 variant="ghost"
