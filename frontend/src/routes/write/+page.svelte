@@ -35,6 +35,7 @@
   let sidebarTab = $state<"drafts" | "published">("drafts");
   let selectedId = $state<string | null>(null);
   let editingRemoteUri = $state<string | null>(null);
+  let coverImageUrl = $state<string | null>(null);
   let title = $state("");
   let slug = $state("");
   let tagsInput = $state("");
@@ -85,6 +86,7 @@
   function startNewDraft() {
     selectedId = null;
     editingRemoteUri = null;
+    coverImageUrl = null;
     title = "";
     slug = "";
     tagsInput = "";
@@ -95,6 +97,7 @@
   function openDraft(draft: DraftRecord) {
     selectedId = draft.id;
     editingRemoteUri = null;
+    coverImageUrl = null;
     title = draft.title;
     slug = draft.slug ?? "";
     body = draft.body_markdown;
@@ -113,6 +116,7 @@
       const full = await getDocument(doc.uri);
       selectedId = null;
       editingRemoteUri = full.uri;
+      coverImageUrl = full.cover_image_url ?? null;
       title = full.title;
       if (full.canonical_url) {
         try {
@@ -368,6 +372,15 @@
     <!-- Editor / Preview -->
     <main class="flex min-w-0 flex-1 flex-col overflow-y-auto">
       <div class="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-10 py-8">
+        {#if coverImageUrl}
+          <img
+            src={coverImageUrl}
+            alt={title}
+            class="max-h-64 w-full rounded-lg border border-border object-cover"
+            loading="lazy"
+          />
+        {/if}
+
         <Input
           placeholder="記事タイトルを入力…"
           class="h-auto border-0 bg-transparent px-0 py-1 text-4xl font-bold tracking-tight shadow-none placeholder:text-muted-foreground/50 focus-visible:ring-0 md:text-4xl"

@@ -599,6 +599,15 @@
           {/if}
         </div>
 
+        {#if selectedDoc?.cover_image_url}
+          <img
+            src={selectedDoc.cover_image_url}
+            alt={selectedDoc.title}
+            class="max-h-96 w-full rounded-lg border border-border object-cover"
+            loading="lazy"
+          />
+        {/if}
+
         <Separator />
 
         {#if selectedDoc.extracted_html || selectedDoc.text_content}
@@ -649,7 +658,16 @@
         {/if}
 
         {#if parseTags(selectedDoc.tags_json).length > 0}
-          <Separator />
+          {#if selectedDoc?.cover_image_url}
+          <img
+            src={selectedDoc.cover_image_url}
+            alt={selectedDoc.title}
+            class="max-h-96 w-full rounded-lg border border-border object-cover"
+            loading="lazy"
+          />
+        {/if}
+
+        <Separator />
           <div class="flex flex-wrap gap-2">
             {#each parseTags(selectedDoc.tags_json) as tag (tag)}
               <button
@@ -975,6 +993,15 @@
             </div>
           {/each}
         </div>
+        {#if selectedDoc?.cover_image_url}
+          <img
+            src={selectedDoc.cover_image_url}
+            alt={selectedDoc.title}
+            class="max-h-96 w-full rounded-lg border border-border object-cover"
+            loading="lazy"
+          />
+        {/if}
+
         <Separator />
       {/if}
 

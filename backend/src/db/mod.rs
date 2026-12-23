@@ -57,6 +57,7 @@ pub struct DocumentRecord {
     pub published_at: String,
     pub lang: Option<String>,
     pub tags_json: Option<String>,
+    pub cover_image_url: Option<String>,
     pub is_read: bool,
     pub is_bookmarked: bool,
     pub bookmarked_at: Option<String>,
@@ -114,6 +115,8 @@ impl Database {
         conn.execute_batch(SCHEMA_SQL)?;
         // Safe migration for existing databases created before `author_handle`.
         let _ = conn.execute("ALTER TABLE documents ADD COLUMN author_handle TEXT", []);
+        // Safe migration for existing databases created before `cover_image_url`.
+        let _ = conn.execute("ALTER TABLE documents ADD COLUMN cover_image_url TEXT", []);
         Ok(())
     }
 
@@ -217,7 +220,7 @@ impl Database {
         let mut sql = String::from(
             "SELECT uri, author_did, author_handle, site_ref, source_domain, title, canonical_url,
                     description, NULL AS text_content, NULL AS extracted_html, published_at, lang, tags_json,
-                    is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
+                    is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at, cover_image_url
              FROM documents WHERE 1=1",
         );
 
@@ -369,7 +372,7 @@ impl Database {
             .query_row(
                 "SELECT uri, author_did, author_handle, site_ref, source_domain, title, canonical_url,
                         description, text_content, extracted_html, published_at, lang, tags_json,
-                        is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
+                        is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at, cover_image_url
                  FROM documents WHERE uri = ?1",
                 params![uri],
                 map_document,
@@ -684,8 +687,8 @@ impl Database {
                 "INSERT INTO documents (
                     uri, cid, author_did, author_handle, site_ref, source_domain, title, path, canonical_url,
                     description, content_type, content_json, text_content, published_at, lang,
-                    tags_json, synced_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                    tags_json, cover_image_url, synced_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
                  ON CONFLICT(uri) DO UPDATE SET
                     cid = excluded.cid,
                     author_handle = COALESCE(excluded.author_handle, documents.author_handle),
@@ -701,6 +704,7 @@ impl Database {
                     published_at = excluded.published_at,
                     lang = COALESCE(excluded.lang, documents.lang),
                     tags_json = excluded.tags_json,
+                    cover_image_url = COALESCE(excluded.cover_image_url, documents.cover_image_url),
                     synced_at = excluded.synced_at",
                 params![
                     doc.uri,
@@ -719,6 +723,7 @@ impl Database {
                     doc.published_at,
                     doc.lang,
                     doc.tags_json,
+                    doc.cover_image_url,
                     now
                 ],
             )?;
@@ -850,6 +855,7 @@ fn map_document(row: &Row<'_>) -> rusqlite::Result<DocumentRecord> {
         bookmarked_at: row.get(15)?,
         scroll_position: row.get(16)?,
         synced_at: row.get(17)?,
+        cover_image_url: row.get(18).ok().flatten(),
     })
 }
 

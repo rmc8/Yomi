@@ -48,6 +48,7 @@ pub struct RemoteDocument {
     pub published_at: String,
     pub lang: Option<String>,
     pub tags_json: Option<String>,
+    pub cover_image_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -325,6 +326,7 @@ pub async fn search_pub_search_documents(
             published_at: item.created_at,
             lang,
             tags_json: None,
+            cover_image_url: None,
         });
     }
 
@@ -393,6 +395,7 @@ pub async fn search_standard_reader_documents(
             published_at: item.published_at,
             lang,
             tags_json,
+            cover_image_url: None,
         });
     }
 
@@ -499,6 +502,7 @@ pub async fn fetch_discover_documents(
             published_at: published_at.to_string(),
             lang,
             tags_json,
+            cover_image_url: None,
         });
     }
 
@@ -580,6 +584,7 @@ fn extract_markpub_markdown(content_val: Option<&serde_json::Value>) -> Option<S
 /// # Errors
 ///
 /// Returns [`AppError::Network`] if the XRPC call fails.
+#[allow(clippy::too_many_lines)]
 pub async fn list_documents(
     client: &reqwest::Client,
     actor: &ResolvedActor,
@@ -664,6 +669,19 @@ pub async fn list_documents(
             .or(description.as_deref())
             .unwrap_or(title);
         let lang = detect_lang(lang_source);
+        let cover_image_url = env
+            .value
+            .get("coverImage")
+            .and_then(|c| c.get("ref"))
+            .and_then(|r| r.get("$link"))
+            .and_then(|l| l.as_str())
+            .map(|cid| {
+                format!(
+                    "{}/xrpc/com.atproto.sync.getBlob?did={}&cid={cid}",
+                    actor.pds_url.trim_end_matches('/'),
+                    actor.did
+                )
+            });
 
         out.push(RemoteDocument {
             uri: env.uri,
@@ -682,6 +700,7 @@ pub async fn list_documents(
             published_at: published_at.to_string(),
             lang,
             tags_json,
+            cover_image_url,
         });
     }
 

@@ -12,6 +12,7 @@ export interface DocumentRecord {
   published_at: string;
   lang: string | null;
   tags_json: string | null;
+  cover_image_url?: string | null;
   is_read: boolean;
   is_bookmarked: boolean;
   bookmarked_at: string | null;
