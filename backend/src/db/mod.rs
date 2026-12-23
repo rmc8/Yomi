@@ -15,6 +15,32 @@ pub struct Database {
     conn: Mutex<Connection>,
 }
 
+/// Summary and content record for a local draft stored in SQLite.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DraftRecord {
+    pub id: String,
+    pub account_did: String,
+    pub target_site_ref: Option<String>,
+    pub remote_uri: Option<String>,
+    pub title: String,
+    pub slug: Option<String>,
+    pub body_markdown: String,
+    pub tags_json: Option<String>,
+    pub updated_at: String,
+}
+
+/// Input payload for creating or updating a local draft.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DraftInput {
+    pub id: Option<String>,
+    pub account_did: String,
+    pub target_site_ref: Option<String>,
+    pub title: String,
+    pub slug: Option<String>,
+    pub body_markdown: String,
+    pub tags_json: Option<String>,
+}
+
 /// Summary and content record for a cached `site.standard.document`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DocumentRecord {
@@ -506,6 +532,94 @@ impl Database {
     pub fn delete_account(&self, did: &str) -> Result<(), AppError> {
         let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
         conn.execute("DELETE FROM accounts WHERE did = ?1", params![did])?;
+        Ok(())
+    }
+
+    /// Lists all local drafts ordered by most recently updated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn list_drafts(&self) -> Result<Vec<DraftRecord>, AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, account_did, target_site_ref, remote_uri, title, slug,
+                    body_markdown, tags_json, updated_at
+             FROM drafts ORDER BY updated_at DESC",
+        )?;
+        let mapped = stmt.query_map([], |row| {
+            Ok(DraftRecord {
+                id: row.get(0)?,
+                account_did: row.get(1)?,
+                target_site_ref: row.get(2)?,
+                remote_uri: row.get(3)?,
+                title: row.get(4)?,
+                slug: row.get(5)?,
+                body_markdown: row.get(6)?,
+                tags_json: row.get(7)?,
+                updated_at: row.get(8)?,
+            })
+        })?;
+        mapped.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Creates or updates a local draft and returns the saved record.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn save_draft(&self, input: &DraftInput) -> Result<DraftRecord, AppError> {
+        let id = input
+            .id
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        conn.execute(
+            "INSERT INTO drafts (
+                id, account_did, target_site_ref, title, slug, body_markdown, tags_json, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET
+                account_did = excluded.account_did,
+                target_site_ref = excluded.target_site_ref,
+                title = excluded.title,
+                slug = excluded.slug,
+                body_markdown = excluded.body_markdown,
+                tags_json = excluded.tags_json,
+                updated_at = excluded.updated_at",
+            params![
+                id,
+                input.account_did,
+                input.target_site_ref,
+                input.title,
+                input.slug,
+                input.body_markdown,
+                input.tags_json,
+                now
+            ],
+        )?;
+        Ok(DraftRecord {
+            id,
+            account_did: input.account_did.clone(),
+            target_site_ref: input.target_site_ref.clone(),
+            remote_uri: None,
+            title: input.title.clone(),
+            slug: input.slug.clone(),
+            body_markdown: input.body_markdown.clone(),
+            tags_json: input.tags_json.clone(),
+            updated_at: now,
+        })
+    }
+
+    /// Deletes a local draft by ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn delete_draft(&self, id: &str) -> Result<(), AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        conn.execute("DELETE FROM drafts WHERE id = ?1", params![id])?;
         Ok(())
     }
 

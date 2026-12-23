@@ -273,6 +273,39 @@ pub fn accounts_switch(db: State<'_, Database>, did: String) -> Result<(), AppEr
     db.switch_active_account(&did)
 }
 
+/// Lists all local drafts.
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn drafts_list(db: State<'_, Database>) -> Result<Vec<crate::db::DraftRecord>, AppError> {
+    db.list_drafts()
+}
+
+/// Creates or updates a local draft.
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn drafts_save(
+    db: State<'_, Database>,
+    input: crate::db::DraftInput,
+) -> Result<crate::db::DraftRecord, AppError> {
+    db.save_draft(&input)
+}
+
+/// Deletes a local draft by ID.
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn drafts_delete(db: State<'_, Database>, id: String) -> Result<(), AppError> {
+    db.delete_draft(&id)
+}
+
 /// Logs out an account and removes its metadata from SQLite.
 ///
 /// # Errors

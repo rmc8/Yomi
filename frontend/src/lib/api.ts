@@ -3,7 +3,9 @@ import type {
   AccountSummary,
   ActorSearchResult,
   DocumentFilter,
-  DocumentRecord
+  DocumentRecord,
+  DraftInput,
+  DraftRecord
 } from "./types";
 
 export function formatError(err: unknown): string {
@@ -85,4 +87,16 @@ export function switchAccount(did: string): Promise<void> {
 
 export function logoutAccount(did: string): Promise<void> {
   return invoke<void>("auth_logout", { did });
+}
+
+export function listDrafts(): Promise<DraftRecord[]> {
+  return invoke<DraftRecord[]>("drafts_list");
+}
+
+export function saveDraft(input: DraftInput): Promise<DraftRecord> {
+  return invoke<DraftRecord>("drafts_save", { input });
+}
+
+export function deleteDraft(id: string): Promise<void> {
+  return invoke<void>("drafts_delete", { id });
 }

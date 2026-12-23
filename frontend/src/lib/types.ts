@@ -42,3 +42,25 @@ export interface AccountSummary {
   auth_type: string;
   is_active: boolean;
 }
+
+export interface DraftRecord {
+  id: string;
+  account_did: string;
+  target_site_ref: string | null;
+  remote_uri: string | null;
+  title: string;
+  slug: string | null;
+  body_markdown: string;
+  tags_json: string | null;
+  updated_at: string;
+}
+
+export interface DraftInput {
+  id?: string | null;
+  account_did: string;
+  target_site_ref?: string | null;
+  title: string;
+  slug?: string | null;
+  body_markdown: string;
+  tags_json?: string | null;
+}

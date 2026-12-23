@@ -53,6 +53,9 @@ pub fn run() {
             commands::accounts_list,
             commands::accounts_switch,
             commands::auth_logout,
+            commands::drafts_list,
+            commands::drafts_save,
+            commands::drafts_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
