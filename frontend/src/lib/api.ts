@@ -117,3 +117,14 @@ export interface PublishDocumentResult {
 export function publishDocument(input: PublishDocumentInput): Promise<PublishDocumentResult> {
   return invoke<PublishDocumentResult>("documents_publish", { input });
 }
+
+export function updateDocument(
+  uri: string,
+  input: PublishDocumentInput
+): Promise<PublishDocumentResult> {
+  return invoke<PublishDocumentResult>("documents_update", { uri, input });
+}
+
+export function deleteRemoteDocument(uri: string): Promise<void> {
+  return invoke<void>("documents_delete_remote", { uri });
+}

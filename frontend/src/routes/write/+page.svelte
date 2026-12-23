@@ -16,17 +16,24 @@
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import {
     deleteDraft,
+    deleteRemoteDocument,
     formatError,
+    getDocument,
     listAccounts,
+    listDocuments,
     listDrafts,
     publishDocument,
-    saveDraft
+    saveDraft,
+    updateDocument
   } from "$lib/api";
-  import type { AccountSummary, DraftRecord } from "$lib/types";
+  import type { AccountSummary, DocumentRecord, DraftRecord } from "$lib/types";
 
   let drafts = $state<DraftRecord[]>([]);
+  let publishedDocs = $state<DocumentRecord[]>([]);
   let accounts = $state<AccountSummary[]>([]);
+  let sidebarTab = $state<"drafts" | "published">("drafts");
   let selectedId = $state<string | null>(null);
+  let editingRemoteUri = $state<string | null>(null);
   let title = $state("");
   let slug = $state("");
   let tagsInput = $state("");
@@ -54,8 +61,22 @@
     }
   }
 
+  async function refreshPublished() {
+    if (activeAccountDid === "local") {
+      publishedDocs = [];
+      return;
+    }
+    try {
+      const all = await listDocuments({ scope: "all", limit: 200 });
+      publishedDocs = all.filter((d) => d.author_did === activeAccountDid);
+    } catch (err) {
+      statusMessage = formatError(err);
+    }
+  }
+
   function startNewDraft() {
     selectedId = null;
+    editingRemoteUri = null;
     title = "";
     slug = "";
     tagsInput = "";
@@ -65,6 +86,7 @@
 
   function openDraft(draft: DraftRecord) {
     selectedId = draft.id;
+    editingRemoteUri = null;
     title = draft.title;
     slug = draft.slug ?? "";
     body = draft.body_markdown;
@@ -75,6 +97,27 @@
       tagsInput = "";
     }
     statusMessage = null;
+  }
+
+  async function openPublished(doc: DocumentRecord) {
+    statusMessage = "読み込み中...";
+    try {
+      const full = await getDocument(doc.uri);
+      selectedId = null;
+      editingRemoteUri = full.uri;
+      title = full.title;
+      slug = "";
+      body = full.text_content ?? "";
+      try {
+        const parsed = full.tags_json ? JSON.parse(full.tags_json) : [];
+        tagsInput = Array.isArray(parsed) ? parsed.join(", ") : "";
+      } catch {
+        tagsInput = "";
+      }
+      statusMessage = null;
+    } catch (err) {
+      statusMessage = formatError(err);
+    }
   }
 
   async function handleSave() {
@@ -105,6 +148,17 @@
   }
 
   async function handleDelete() {
+    if (editingRemoteUri) {
+      try {
+        await deleteRemoteDocument(editingRemoteUri);
+        startNewDraft();
+        statusMessage = "PDS から記事を削除しました";
+        await refreshPublished();
+      } catch (err) {
+        statusMessage = `削除に失敗しました: ${formatError(err)}`;
+      }
+      return;
+    }
     if (!selectedId) return;
     try {
       await deleteDraft(selectedId);
@@ -129,16 +183,25 @@
         .split(",")
         .map((t) => t.trim())
         .filter(Boolean);
-      const res = await publishDocument({
+      const payload = {
         title: trimmedTitle,
         slug: slug.trim() || null,
         body_markdown: body,
         tags,
         site_uri: null
-      });
-      statusMessage = `PDS に公開しました: ${res.uri}`;
+      };
+      if (editingRemoteUri) {
+        const res = await updateDocument(editingRemoteUri, payload);
+        statusMessage = `PDS の記事を更新しました: ${res.uri}`;
+        await refreshPublished();
+      } else {
+        const res = await publishDocument(payload);
+        editingRemoteUri = res.uri;
+        statusMessage = `PDS に公開しました: ${res.uri}`;
+        await refreshPublished();
+      }
     } catch (err) {
-      statusMessage = `公開に失敗しました: ${formatError(err)}`;
+      statusMessage = `${editingRemoteUri ? "更新" : "公開"}に失敗しました: ${formatError(err)}`;
     } finally {
       publishing = false;
     }
@@ -161,7 +224,7 @@
     } catch {
       accounts = [];
     }
-    await refreshDrafts();
+    await Promise.all([refreshDrafts(), refreshPublished()]);
   });
 </script>
 
@@ -190,7 +253,7 @@
         新規
       </Button>
 
-      {#if selectedId}
+      {#if selectedId || editingRemoteUri}
         <Button variant="outline" size="sm" onclick={() => void handleDelete()}>
           <Trash2Icon data-icon="inline-start" />
           削除
@@ -204,39 +267,78 @@
 
       <Button size="sm" disabled={publishing} onclick={() => void handlePublish()}>
         <SendIcon data-icon="inline-start" />
-        {publishing ? "公開中..." : "公開"}
+        {publishing ? (editingRemoteUri ? "更新中..." : "公開中...") : (editingRemoteUri ? "更新" : "公開")}
       </Button>
     </div>
   </header>
 
   <div class="flex min-h-0 flex-1 overflow-hidden">
-    <!-- Draft List -->
+    <!-- Draft / Published List -->
     <aside class="flex w-64 shrink-0 flex-col border-r border-border bg-card">
-      <div class="flex items-center justify-between px-4 py-3 text-xs text-muted-foreground">
-        <span>下書き一覧</span>
-        <span class="tabular-nums">{drafts.length} 件</span>
+      <div class="px-3 py-2.5">
+        <Tabs.Root
+          bind:value={sidebarTab}
+          onValueChange={(v) => {
+            if (v === "published") void refreshPublished();
+          }}
+        >
+          <Tabs.List class="grid w-full grid-cols-2">
+            <Tabs.Trigger value="drafts" class="text-xs">下書き ({drafts.length})</Tabs.Trigger>
+            <Tabs.Trigger value="published" class="text-xs">公開済み ({publishedDocs.length})</Tabs.Trigger>
+          </Tabs.List>
+        </Tabs.Root>
       </div>
       <Separator />
       <div class="flex-1 overflow-y-auto">
-        {#if drafts.length === 0}
-          <p class="p-4 text-xs text-muted-foreground">まだ下書きがありません</p>
+        {#if sidebarTab === "drafts"}
+          {#if drafts.length === 0}
+            <p class="p-4 text-xs text-muted-foreground">まだ下書きがありません</p>
+          {:else}
+            <ul class="flex flex-col divide-y divide-border">
+              {#each drafts as draft (draft.id)}
+                <li>
+                  <button
+                    type="button"
+                    class={cn(
+                      "flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-accent/60",
+                      selectedId === draft.id && !editingRemoteUri && "bg-accent"
+                    )}
+                    onclick={() => openDraft(draft)}
+                  >
+                    <span class="truncate text-sm font-medium">
+                      {draft.title || "無題の下書き"}
+                    </span>
+                    <span class="text-[11px] text-muted-foreground tabular-nums">
+                      {formatDate(draft.updated_at)}
+                    </span>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        {:else if publishedDocs.length === 0}
+          <p class="p-4 text-xs text-muted-foreground">
+            {activeAccountDid === "local"
+              ? "ログインすると公開済み記事が表示されます"
+              : "公開済みの記事がありません"}
+          </p>
         {:else}
           <ul class="flex flex-col divide-y divide-border">
-            {#each drafts as draft (draft.id)}
+            {#each publishedDocs as doc (doc.uri)}
               <li>
                 <button
                   type="button"
                   class={cn(
                     "flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-accent/60",
-                    selectedId === draft.id && "bg-accent"
+                    editingRemoteUri === doc.uri && "bg-accent"
                   )}
-                  onclick={() => openDraft(draft)}
+                  onclick={() => void openPublished(doc)}
                 >
                   <span class="truncate text-sm font-medium">
-                    {draft.title || "無題の下書き"}
+                    {doc.title || "無題の記事"}
                   </span>
                   <span class="text-[11px] text-muted-foreground tabular-nums">
-                    {formatDate(draft.updated_at)}
+                    {formatDate(doc.published_at)}
                   </span>
                 </button>
               </li>

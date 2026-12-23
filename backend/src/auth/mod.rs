@@ -175,3 +175,128 @@ pub async fn publish_document(
         cid: resp.cid,
     })
 }
+
+fn extract_rkey(uri: &str) -> Result<&str, AppError> {
+    uri.rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::NotFound(format!("invalid AT-URI: {uri}")))
+}
+
+#[derive(Debug, Serialize)]
+struct PutRecordRequest<'a> {
+    repo: &'a str,
+    collection: &'a str,
+    rkey: &'a str,
+    record: serde_json::Value,
+}
+
+#[derive(Debug, Serialize)]
+struct DeleteRecordRequest<'a> {
+    repo: &'a str,
+    collection: &'a str,
+    rkey: &'a str,
+}
+
+/// Updates an existing `site.standard.document` record on the active account's PDS via
+/// `com.atproto.repo.putRecord`.
+///
+/// # Errors
+///
+/// Returns [`AppError::InvalidInput`] if `uri` does not contain a valid rkey, or
+/// [`AppError::Network`] if the PDS rejects the request.
+pub async fn update_document(
+    client: &reqwest::Client,
+    session: &StoredSession,
+    uri: &str,
+    input: &PublishDocumentInput,
+) -> Result<PublishDocumentResult, AppError> {
+    let rkey = extract_rkey(uri)?;
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut record = serde_json::json!({
+        "$type": "site.standard.document",
+        "title": input.title,
+        "textContent": input.body_markdown,
+        "content": {
+            "$type": "at.markpub.markdown",
+            "text": input.body_markdown,
+            "flavor": "gfm",
+        },
+        "publishedAt": now,
+    });
+    if let Some(obj) = record.as_object_mut() {
+        if !input.tags.is_empty() {
+            obj.insert("tags".to_string(), serde_json::json!(input.tags));
+        }
+        if let Some(site) = input.site_uri.as_deref().filter(|s| !s.trim().is_empty()) {
+            obj.insert("site".to_string(), serde_json::json!(site.trim()));
+        }
+        if let Some(slug) = input.slug.as_deref().filter(|s| !s.trim().is_empty()) {
+            obj.insert(
+                "path".to_string(),
+                serde_json::json!(format!("/{}", slug.trim().trim_start_matches('/'))),
+            );
+        }
+    }
+
+    let url = format!(
+        "{}/xrpc/com.atproto.repo.putRecord",
+        session.pds_url.trim_end_matches('/')
+    );
+    let resp: CreateRecordResponse = client
+        .post(url)
+        .bearer_auth(&session.access_jwt)
+        .json(&PutRecordRequest {
+            repo: &session.did,
+            collection: "site.standard.document",
+            rkey,
+            record,
+        })
+        .send()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .json()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?;
+
+    Ok(PublishDocumentResult {
+        uri: resp.uri,
+        cid: resp.cid,
+    })
+}
+
+/// Deletes a `site.standard.document` record from the active account's PDS via
+/// `com.atproto.repo.deleteRecord`.
+///
+/// # Errors
+///
+/// Returns [`AppError::InvalidInput`] if `uri` does not contain a valid rkey, or
+/// [`AppError::Network`] if the PDS rejects the request.
+pub async fn delete_document(
+    client: &reqwest::Client,
+    session: &StoredSession,
+    uri: &str,
+) -> Result<(), AppError> {
+    let rkey = extract_rkey(uri)?;
+    let url = format!(
+        "{}/xrpc/com.atproto.repo.deleteRecord",
+        session.pds_url.trim_end_matches('/')
+    );
+    client
+        .post(url)
+        .bearer_auth(&session.access_jwt)
+        .json(&DeleteRecordRequest {
+            repo: &session.did,
+            collection: "site.standard.document",
+            rkey,
+        })
+        .send()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?;
+
+    Ok(())
+}
