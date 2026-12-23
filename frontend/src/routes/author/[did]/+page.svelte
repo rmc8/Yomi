@@ -14,9 +14,11 @@
     listAccounts,
     listDocuments,
     listPublications,
+    listSubscriptions,
     subscribePublication,
     syncActor,
-    type PublicationRecord
+    type PublicationRecord,
+    type SubscriptionRecord
   } from "$lib/api";
   import type { DocumentRecord } from "$lib/types";
 
@@ -25,6 +27,7 @@
 
   let publications = $state<PublicationRecord[]>([]);
   let documents = $state<DocumentRecord[]>([]);
+  let subscriptions = $state<SubscriptionRecord[]>([]);
   let activeAccountDid = $state<string | null>(null);
   let subscribedUris = $state<string[]>([]);
   let subscribingUri = $state<string | null>(null);
@@ -65,17 +68,19 @@
       if (syncRemote) {
         await syncActor(did);
       }
-      const [pubs, docs] = await Promise.all([
+      const [pubs, docs, subs] = await Promise.all([
         listPublications(did),
         listDocuments({
           scope: "all",
           author_did: did,
           include_future: true,
           limit: 200
-        })
+        }),
+        listSubscriptions(did).catch(() => [] as SubscriptionRecord[])
       ]);
       publications = pubs;
       documents = docs;
+      subscriptions = subs;
       currentPage = 1;
     } catch (err) {
       statusMessage = formatError(err);
@@ -195,6 +200,24 @@
                   {/if}
                 </div>
               </div>
+            {/each}
+          </div>
+        </section>
+      {/if}
+
+      {#if subscriptions.length > 0}
+        <section class="flex flex-col gap-3">
+          <h2 class="text-sm font-medium text-muted-foreground">
+            購読中 ({subscriptions.length})
+          </h2>
+          <div class="flex flex-wrap gap-2">
+            {#each subscriptions as sub (sub.uri)}
+              <a
+                href="/author/{encodeURIComponent(sub.publication_did)}"
+                class="rounded-md border border-border bg-card px-2.5 py-1 font-mono text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                {sub.publication_did.slice(0, 18)}…{sub.publication_did.slice(-6)}
+              </a>
             {/each}
           </div>
         </section>

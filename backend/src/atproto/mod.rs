@@ -706,3 +706,63 @@ pub async fn list_documents(
 
     Ok(out)
 }
+
+/// Subscription entry parsed from `site.standard.graph.subscription`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RemoteSubscription {
+    pub uri: String,
+    pub publication_uri: String,
+    pub publication_did: String,
+}
+
+/// Lists `site.standard.graph.subscription` records for the given actor.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if actor resolution or the XRPC call fails.
+pub async fn list_subscriptions(
+    client: &reqwest::Client,
+    handle_or_did: &str,
+) -> Result<Vec<RemoteSubscription>, AppError> {
+    let actor = resolve_actor(client, handle_or_did).await?;
+    let url = format!(
+        "{}/xrpc/com.atproto.repo.listRecords",
+        actor.pds_url.trim_end_matches('/')
+    );
+    let resp: ListRecordsResponse = client
+        .get(url)
+        .query(&[
+            ("repo", actor.did.as_str()),
+            ("collection", "site.standard.graph.subscription"),
+            ("limit", "100"),
+        ])
+        .send()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .json()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?;
+
+    let mut out = Vec::new();
+    for env in resp.records {
+        let Some(pub_uri) = env.value.get("publication").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let pub_did = pub_uri
+            .strip_prefix("at://")
+            .and_then(|s| s.split('/').next())
+            .unwrap_or_default()
+            .to_string();
+        if pub_did.is_empty() {
+            continue;
+        }
+        out.push(RemoteSubscription {
+            uri: env.uri,
+            publication_uri: pub_uri.to_string(),
+            publication_did: pub_did,
+        });
+    }
+    Ok(out)
+}

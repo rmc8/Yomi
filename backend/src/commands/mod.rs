@@ -408,6 +408,19 @@ pub async fn publications_subscribe(
     crate::auth::subscribe_publication(&http, &session, &publication_uri).await
 }
 
+/// Lists `site.standard.graph.subscription` records for an actor handle or DID.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the request fails.
+#[tauri::command]
+pub async fn subscriptions_list(
+    http: State<'_, reqwest::Client>,
+    handle_or_did: String,
+) -> Result<Vec<crate::atproto::RemoteSubscription>, AppError> {
+    crate::atproto::list_subscriptions(&http, &handle_or_did).await
+}
+
 /// Deletes a `site.standard.document` record from the active account's PDS.
 ///
 /// # Errors

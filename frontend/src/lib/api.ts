@@ -146,3 +146,13 @@ export function listPublications(authorDid: string): Promise<PublicationRecord[]
 export function subscribePublication(publicationUri: string): Promise<PublishDocumentResult> {
   return invoke<PublishDocumentResult>("publications_subscribe", { publicationUri });
 }
+
+export interface SubscriptionRecord {
+  uri: string;
+  publication_uri: string;
+  publication_did: string;
+}
+
+export function listSubscriptions(handleOrDid: string): Promise<SubscriptionRecord[]> {
+  return invoke<SubscriptionRecord[]>("subscriptions_list", { handleOrDid });
+}
