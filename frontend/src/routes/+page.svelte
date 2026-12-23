@@ -912,11 +912,11 @@
 </AlertDialog.Root>
 
 <Dialog.Root bind:open={accountDialogOpen}>
-  <Dialog.Content>
+  <Dialog.Content class="sm:max-w-lg">
     <Dialog.Header>
       <Dialog.Title>アカウント</Dialog.Title>
       <Dialog.Description>
-        AT Protocol の App Password でログインします。トークンは OS キーチェーンに保存されます。
+        複数アカウントを追加して切り替えられます。認証情報は OS キーチェーンに保存されます。
       </Dialog.Description>
     </Dialog.Header>
 
@@ -958,46 +958,73 @@
       </ul>
     {/if}
 
-    <form
-      class="flex flex-col gap-3"
-      onsubmit={(e) => {
-        e.preventDefault();
-        void handleLogin();
-      }}
-    >
-      <Input
-        placeholder="handle (例: example.bsky.social)"
-        autocapitalize="none"
-        autocorrect="off"
-        autocomplete="off"
-        spellcheck={false}
-        bind:value={loginHandle}
-      />
-      <Input
-        type="password"
-        placeholder="App Password (xxxx-xxxx-xxxx-xxxx)"
-        bind:value={loginPassword}
-      />
-      {#if authStatus}
-        <p class="text-sm text-muted-foreground">{authStatus}</p>
-      {/if}
-      <Dialog.Footer>
-        <Button type="button" variant="outline" onclick={() => (accountDialogOpen = false)}>
-          閉じる
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={loggingIn}
-          onclick={() => void handleOAuthLogin()}
+    <Tabs.Root value="oauth">
+      <Tabs.List class="grid w-full grid-cols-2">
+        <Tabs.Trigger value="oauth">OAuth（推奨）</Tabs.Trigger>
+        <Tabs.Trigger value="app-password">App Password</Tabs.Trigger>
+      </Tabs.List>
+
+      <Tabs.Content value="oauth" class="flex flex-col gap-3 pt-3">
+        <Input
+          placeholder="handle (例: example.bsky.social / 空欄でも可)"
+          autocapitalize="none"
+          autocorrect="off"
+          autocomplete="off"
+          spellcheck={false}
+          bind:value={loginHandle}
+        />
+        {#if authStatus}
+          <p class="text-sm text-muted-foreground">{authStatus}</p>
+        {/if}
+        <Dialog.Footer>
+          <Button type="button" variant="outline" onclick={() => (accountDialogOpen = false)}>
+            閉じる
+          </Button>
+          <Button
+            type="button"
+            disabled={loggingIn}
+            onclick={() => void handleOAuthLogin()}
+          >
+            {loggingIn ? "ログイン中..." : "ブラウザでログイン"}
+          </Button>
+        </Dialog.Footer>
+      </Tabs.Content>
+
+      <Tabs.Content value="app-password" class="pt-3">
+        <form
+          class="flex flex-col gap-3"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void handleLogin();
+          }}
         >
-          ブラウザでログイン (OAuth)
-        </Button>
-        <Button type="submit" disabled={loggingIn}>
-          {loggingIn ? "ログイン中..." : "App Password"}
-        </Button>
-      </Dialog.Footer>
-    </form>
+          <Input
+            placeholder="handle (例: example.bsky.social)"
+            autocapitalize="none"
+            autocorrect="off"
+            autocomplete="off"
+            spellcheck={false}
+            bind:value={loginHandle}
+          />
+          <Input
+            type="password"
+            placeholder="App Password (xxxx-xxxx-xxxx-xxxx)"
+            bind:value={loginPassword}
+          />
+          {#if authStatus}
+            <p class="text-sm text-muted-foreground">{authStatus}</p>
+          {/if}
+          <Dialog.Footer>
+            <Button type="button" variant="outline" onclick={() => (accountDialogOpen = false)}>
+              閉じる
+            </Button>
+            <Button type="submit" disabled={loggingIn}>
+              {loggingIn ? "ログイン中..." : "ログイン"}
+            </Button>
+          </Dialog.Footer>
+        </form>
+      </Tabs.Content>
+    </Tabs.Root>
   </Dialog.Content>
 </Dialog.Root>
 
