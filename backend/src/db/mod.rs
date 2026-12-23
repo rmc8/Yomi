@@ -78,6 +78,18 @@ pub struct DocumentFilter {
     pub offset: Option<u32>,
 }
 
+/// Cached `site.standard.publication` record exposed to the frontend.
+#[derive(Debug, Clone, Serialize)]
+pub struct PublicationRecord {
+    pub uri: String,
+    pub author_did: String,
+    pub url: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub show_in_discover: Option<bool>,
+    pub synced_at: String,
+}
+
 impl Database {
     /// Opens (or creates) a SQLite database at the given file path and initializes the schema.
     ///
@@ -665,6 +677,34 @@ impl Database {
             ],
         )?;
         Ok(())
+    }
+
+    /// Lists cached `site.standard.publication` records for an author DID.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn list_publications(&self, author_did: &str) -> Result<Vec<PublicationRecord>, AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let mut stmt = conn.prepare(
+            "SELECT uri, author_did, url, name, description, show_in_discover, synced_at
+             FROM publications
+             WHERE author_did = ?1
+             ORDER BY name ASC",
+        )?;
+        let rows = stmt.query_map(params![author_did], |row| {
+            let show: Option<i32> = row.get(5)?;
+            Ok(PublicationRecord {
+                uri: row.get(0)?,
+                author_did: row.get(1)?,
+                url: row.get(2)?,
+                name: row.get(3)?,
+                description: row.get(4)?,
+                show_in_discover: show.map(|v| v != 0),
+                synced_at: row.get(6)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
     /// Inserts or updates multiple synced documents in a single SQLite transaction.

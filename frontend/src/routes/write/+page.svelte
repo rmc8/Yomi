@@ -6,6 +6,7 @@
   import { Button } from "$lib/components/ui/button";
   import { Input } from "$lib/components/ui/input";
   import { Separator } from "$lib/components/ui/separator";
+  import * as Select from "$lib/components/ui/select";
   import * as Tabs from "$lib/components/ui/tabs";
   import MarkdownEditor from "$lib/components/MarkdownEditor.svelte";
   import RichEditor from "$lib/components/RichEditor.svelte";
@@ -22,15 +23,19 @@
     listAccounts,
     listDocuments,
     listDrafts,
+    listPublications,
     publishDocument,
     saveDraft,
     syncActor,
     updateDocument
   } from "$lib/api";
+  import type { PublicationRecord } from "$lib/api";
   import type { AccountSummary, DocumentRecord, DraftRecord } from "$lib/types";
 
   let drafts = $state<DraftRecord[]>([]);
   let publishedDocs = $state<DocumentRecord[]>([]);
+  let publications = $state<PublicationRecord[]>([]);
+  let selectedPublicationUri = $state<string>("all");
   let accounts = $state<AccountSummary[]>([]);
   let sidebarTab = $state<"drafts" | "published">("drafts");
   let selectedId = $state<string | null>(null);
@@ -47,6 +52,18 @@
 
   const activeAccountDid = $derived(
     (accounts.find((a) => a.is_active) ?? accounts[0])?.did ?? "local"
+  );
+
+  const filteredPublishedDocs = $derived(
+    selectedPublicationUri === "all"
+      ? publishedDocs
+      : publishedDocs.filter((d) => d.site_ref === selectedPublicationUri)
+  );
+
+  const selectedPublicationLabel = $derived(
+    selectedPublicationUri === "all"
+      ? "すべての Publication"
+      : (publications.find((p) => p.uri === selectedPublicationUri)?.name ?? "Publication")
   );
 
   const previewHtml = $derived(
@@ -72,6 +89,7 @@
       if (syncRemote) {
         await syncActor(activeAccountDid);
       }
+      publications = await listPublications(activeAccountDid);
       publishedDocs = await listDocuments({
         scope: "all",
         author_did: activeAccountDid,
@@ -209,7 +227,7 @@
         slug: slug.trim() || null,
         body_markdown: body,
         tags,
-        site_uri: null
+        site_uri: selectedPublicationUri === "all" ? null : selectedPublicationUri
       };
       if (editingRemoteUri) {
         const res = await updateDocument(editingRemoteUri, payload);
@@ -305,9 +323,30 @@
         >
           <Tabs.List class="grid w-full grid-cols-2">
             <Tabs.Trigger value="drafts" class="text-xs">下書き ({drafts.length})</Tabs.Trigger>
-            <Tabs.Trigger value="published" class="text-xs">公開済み ({publishedDocs.length})</Tabs.Trigger>
+            <Tabs.Trigger value="published" class="text-xs">公開済み ({filteredPublishedDocs.length})</Tabs.Trigger>
           </Tabs.List>
         </Tabs.Root>
+        {#if sidebarTab === "published" && publications.length > 0}
+          <div class="mt-2">
+            <Select.Root type="single" bind:value={selectedPublicationUri}>
+              <Select.Trigger size="sm" class="w-full text-xs" aria-label="Publication 切り替え">
+                {selectedPublicationLabel}
+              </Select.Trigger>
+              <Select.Content>
+                <Select.Group>
+                  <Select.Item value="all" label="すべての Publication">
+                    すべての Publication
+                  </Select.Item>
+                  {#each publications as pub (pub.uri)}
+                    <Select.Item value={pub.uri} label={pub.name}>
+                      {pub.name}
+                    </Select.Item>
+                  {/each}
+                </Select.Group>
+              </Select.Content>
+            </Select.Root>
+          </div>
+        {/if}
       </div>
       <Separator />
       <div class="flex-1 overflow-y-auto">
@@ -337,7 +376,7 @@
               {/each}
             </ul>
           {/if}
-        {:else if publishedDocs.length === 0}
+        {:else if filteredPublishedDocs.length === 0}
           <p class="p-4 text-xs text-muted-foreground">
             {activeAccountDid === "local"
               ? "ログインすると公開済み記事が表示されます"
@@ -345,7 +384,7 @@
           </p>
         {:else}
           <ul class="flex flex-col divide-y divide-border">
-            {#each publishedDocs as doc (doc.uri)}
+            {#each filteredPublishedDocs as doc (doc.uri)}
               <li>
                 <button
                   type="button"

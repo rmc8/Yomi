@@ -365,6 +365,19 @@ pub async fn documents_update(
     crate::auth::update_document(&http, &session, &uri, &input).await
 }
 
+/// Lists cached `site.standard.publication` records for an author DID.
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn publications_list(
+    db: State<'_, Database>,
+    author_did: String,
+) -> Result<Vec<crate::db::PublicationRecord>, AppError> {
+    db.list_publications(&author_did)
+}
+
 /// Deletes a `site.standard.document` record from the active account's PDS.
 ///
 /// # Errors

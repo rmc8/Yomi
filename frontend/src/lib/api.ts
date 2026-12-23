@@ -128,3 +128,17 @@ export function updateDocument(
 export function deleteRemoteDocument(uri: string): Promise<void> {
   return invoke<void>("documents_delete_remote", { uri });
 }
+
+export interface PublicationRecord {
+  uri: string;
+  author_did: string;
+  url: string;
+  name: string;
+  description: string | null;
+  show_in_discover: boolean | null;
+  synced_at: string;
+}
+
+export function listPublications(authorDid: string): Promise<PublicationRecord[]> {
+  return invoke<PublicationRecord[]>("publications_list", { authorDid });
+}
