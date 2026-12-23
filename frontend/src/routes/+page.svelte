@@ -29,6 +29,7 @@
     discoverSearch,
     fetchDiscover,
     fetchReader,
+    formatError,
     getDocument,
     listAccounts,
     listDocuments,
@@ -421,7 +422,7 @@
       authStatus = `@${account.handle} でログインしました`;
       await refreshAccounts();
     } catch (err) {
-      authStatus = `ログインに失敗しました: ${String(err)}`;
+      authStatus = `ログインに失敗しました: ${formatError(err)}`;
     } finally {
       loggingIn = false;
     }
@@ -433,7 +434,7 @@
       authStatus = "ログアウトしました";
       await refreshAccounts();
     } catch (err) {
-      authStatus = `ログアウトに失敗しました: ${String(err)}`;
+      authStatus = `ログアウトに失敗しました: ${formatError(err)}`;
     }
   }
 

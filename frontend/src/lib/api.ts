@@ -6,6 +6,19 @@ import type {
   DocumentRecord
 } from "./types";
 
+export function formatError(err: unknown): string {
+  if (typeof err === "string") return err;
+  if (err && typeof err === "object") {
+    const record = err as { code?: unknown; message?: unknown };
+    if (typeof record.message === "string") {
+      return typeof record.code === "string"
+        ? `[${record.code}] ${record.message}`
+        : record.message;
+    }
+  }
+  return String(err);
+}
+
 export function listDocuments(filter?: DocumentFilter): Promise<DocumentRecord[]> {
   return invoke<DocumentRecord[]>("documents_list", { filter: filter ?? null });
 }
