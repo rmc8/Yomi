@@ -25,7 +25,12 @@
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import CompassIcon from "@lucide/svelte/icons/compass";
+  import MonitorIcon from "@lucide/svelte/icons/monitor";
+  import MoonIcon from "@lucide/svelte/icons/moon";
   import PenLineIcon from "@lucide/svelte/icons/pen-line";
+  import SunIcon from "@lucide/svelte/icons/sun";
+  import { i18n } from "$lib/i18n.svelte";
+  import { themeStore } from "$lib/theme.svelte";
   import {
     discoverSearch,
     fetchDiscover,
@@ -702,17 +707,33 @@
         }}
       >
         <Tabs.List>
-          <Tabs.Trigger value="following">フォロー</Tabs.Trigger>
-          <Tabs.Trigger value="discover">グローバル</Tabs.Trigger>
-          <Tabs.Trigger value="unread">未読</Tabs.Trigger>
-          <Tabs.Trigger value="bookmarked">ブックマーク</Tabs.Trigger>
+          <Tabs.Trigger value="following">{i18n.t("tab.following")}</Tabs.Trigger>
+          <Tabs.Trigger value="discover">{i18n.t("tab.discover")}</Tabs.Trigger>
+          <Tabs.Trigger value="unread">{i18n.t("tab.unread")}</Tabs.Trigger>
+          <Tabs.Trigger value="bookmarked">{i18n.t("tab.bookmarked")}</Tabs.Trigger>
         </Tabs.List>
       </Tabs.Root>
 
       <div class="flex items-center gap-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          class="size-8 p-0"
+          aria-label={i18n.t(`theme.${themeStore.mode}`)}
+          title={i18n.t(`theme.${themeStore.mode}`)}
+          onclick={() => themeStore.cycle()}
+        >
+          {#if themeStore.mode === "light"}
+            <SunIcon class="size-4" />
+          {:else if themeStore.mode === "dark"}
+            <MoonIcon class="size-4" />
+          {:else}
+            <MonitorIcon class="size-4" />
+          {/if}
+        </Button>
         <Button variant="outline" size="sm" href="/write">
           <PenLineIcon data-icon="inline-start" />
-          書く
+          {i18n.t("action.write")}
         </Button>
         <Button
           variant={activeAccount ? "secondary" : "default"}
@@ -722,7 +743,7 @@
             accountDialogOpen = true;
           }}
         >
-          {activeAccount ? `@${activeAccount.handle}` : "ログイン"}
+          {activeAccount ? `@${activeAccount.handle}` : i18n.t("action.login")}
         </Button>
       </div>
     </header>
