@@ -1,11 +1,12 @@
 import { browser } from "$app/env";
 
 export type ThemeMode = "system" | "light" | "dark";
-export type AccentColor = "mono" | "blue" | "green" | "amber" | "rose" | "violet";
+export type AccentColor = "vermilion" | "mono" | "blue" | "green" | "amber" | "rose" | "violet";
 export type ReadingFont = "noto" | "system" | "serif";
 export type LabelMode = "show" | "blur" | "hide";
 
 export const ACCENT_OPTIONS: { value: AccentColor }[] = [
+  { value: "vermilion" },
   { value: "mono" },
   { value: "blue" },
   { value: "green" },
@@ -35,7 +36,7 @@ const DEFAULT_FONT_SIZE = 18;
 const MIN_FONT_SIZE = 14;
 const MAX_FONT_SIZE = 24;
 
-const ACCENTS: AccentColor[] = ["mono", "blue", "green", "amber", "rose", "violet"];
+const ACCENTS: AccentColor[] = ["vermilion", "mono", "blue", "green", "amber", "rose", "violet"];
 const FONTS: ReadingFont[] = ["noto", "system", "serif"];
 const LABEL_MODES: LabelMode[] = ["show", "blur", "hide"];
 
@@ -54,9 +55,9 @@ function readFontSize(): number {
 }
 
 function readAccent(): AccentColor {
-  if (!browser) return "mono";
+  if (!browser) return "vermilion";
   const saved = localStorage.getItem(ACCENT_KEY) as AccentColor | null;
-  return saved && ACCENTS.includes(saved) ? saved : "mono";
+  return saved && ACCENTS.includes(saved) ? saved : "vermilion";
 }
 
 function readFontFamily(): ReadingFont {

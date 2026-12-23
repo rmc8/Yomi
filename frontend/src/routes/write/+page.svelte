@@ -17,6 +17,7 @@
   import SaveIcon from "@lucide/svelte/icons/save";
   import SendIcon from "@lucide/svelte/icons/send";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
+  import ImageIcon from "@lucide/svelte/icons/image";
   import {
     deleteDraft,
     deleteRemoteDocument,
@@ -575,7 +576,7 @@
         {i18n.t("action.list")}
       </Button>
       <Separator orientation="vertical" class="h-4" />
-      <span class="text-sm font-medium tracking-tight">{i18n.t("write.heading")}</span>
+      <span class="text-sm font-medium">{i18n.t("write.heading")}</span>
     </div>
 
     <div class="flex items-center gap-3">
@@ -742,7 +743,7 @@
 
         <Input
           placeholder={i18n.t("write.titlePlaceholder")}
-          class="h-auto border-0 bg-transparent px-0 py-1 text-4xl font-bold tracking-tight shadow-none placeholder:text-muted-foreground/50 focus-visible:ring-0 disabled:opacity-80 dark:bg-transparent md:text-5xl"
+          class="h-auto border-0 bg-transparent px-0 py-1 text-4xl font-bold tracking-[-0.02em] shadow-none placeholder:text-muted-foreground/50 focus-visible:ring-0 disabled:opacity-80 dark:bg-transparent md:text-5xl"
           disabled={isReadOnly}
           bind:value={title}
         />
@@ -810,11 +811,11 @@
           </label>
           <div class="flex min-h-8 flex-wrap items-center gap-1.5 rounded-md border border-input px-2 py-1 focus-within:border-ring">
             {#each tags as tag (tag)}
-              <span class="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-[11px] text-foreground">
+              <span class="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-foreground">
                 {tag}
                 <button
                   type="button"
-                  class="rounded-full leading-none text-muted-foreground transition-colors hover:text-destructive disabled:opacity-50"
+                  class="rounded leading-none text-muted-foreground transition-colors hover:text-destructive disabled:opacity-50"
                   aria-label={i18n.t("write.removeTag")}
                   title={i18n.t("write.removeTag")}
                   disabled={isReadOnly}
@@ -865,10 +866,11 @@
           <div class="flex flex-wrap items-center gap-2">
             <label
               class={cn(
-                "inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-border px-3 text-xs transition-colors hover:bg-accent",
+                "inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs transition-colors hover:bg-muted",
                 (uploadingCover || isReadOnly) && "pointer-events-none opacity-50"
               )}
             >
+              <ImageIcon class="size-4 text-muted-foreground" />
               {uploadingCover ? "..." : i18n.t("write.chooseCover")}
               <input
                 type="file"
@@ -906,7 +908,6 @@
               disabled={isReadOnly}
               oninput={handleGoalInput}
             />
-            {i18n.t("write.chars")}
           </label>
           <span>{i18n.t("write.charGoal", { count: charCount, goal: writingGoal })}</span>
         </div>

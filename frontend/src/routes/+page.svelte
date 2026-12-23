@@ -1190,25 +1190,29 @@
 
         {#if selectedDoc.canonical_url}
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
+            class="size-8 p-0"
             disabled={extractingReader}
+            aria-label={extractingReader ? i18n.t("reader.extracting") : i18n.t("reader.fetchBody")}
+            title={extractingReader ? i18n.t("reader.extracting") : i18n.t("reader.fetchBody")}
             onclick={() => void handleFetchReader()}
           >
-            <RefreshCwIcon data-icon="inline-start" />
-            {extractingReader ? i18n.t("reader.extracting") : i18n.t("reader.fetchBody")}
+            <RefreshCwIcon class={cn("size-4", extractingReader && "animate-spin")} />
           </Button>
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
+            class="size-8 p-0"
+            aria-label={i18n.t("reader.openOriginal")}
+            title={i18n.t("reader.openOriginal")}
             onclick={() => {
               if (selectedDoc?.canonical_url) {
                 void openUrl(selectedDoc.canonical_url);
               }
             }}
           >
-            <ExternalLinkIcon data-icon="inline-start" />
-            {i18n.t("reader.openOriginal")}
+            <ExternalLinkIcon class="size-4" />
           </Button>
         {/if}
         <Button
@@ -1263,19 +1267,20 @@
               </a>
             {/if}
             {#if selectedDoc.lang}
-              <Badge variant="secondary" class="px-1.5 py-0 text-[11px] uppercase">
-                {selectedDoc.lang}
-              </Badge>
+              <span class="font-mono text-[11px] text-muted-foreground/80">{selectedDoc.lang}</span>
             {/if}
             {#each selectedLabels as label (label)}
-              <Badge variant="outline" class="px-1.5 py-0 text-[11px]">{label}</Badge>
+              <Badge variant="outline" class="rounded-md px-1.5 py-0 text-[11px]">{label}</Badge>
             {/each}
             {#if selectedDoc.bookmarked_at}
-              <span>· {i18n.t("common.savedOn", { date: formatDate(selectedDoc.bookmarked_at) })}</span>
+              <span class="inline-flex items-center gap-1">
+                <BookmarkIcon class="size-3 fill-current text-primary" />
+                {i18n.t("common.savedOn", { date: formatDate(selectedDoc.bookmarked_at) })}
+              </span>
             {/if}
           </div>
 
-          <h1 class="text-5xl font-bold leading-tight tracking-tight">
+          <h1 class="text-balance text-5xl font-bold leading-tight tracking-[-0.02em]">
             {selectedDoc.title}
           </h1>
 
@@ -1391,7 +1396,7 @@
                   void refreshList();
                 }}
               >
-                <Badge variant="outline">#{tag}</Badge>
+                <Badge variant="outline" class="rounded-md px-1.5 py-0 text-[11px]">#{tag}</Badge>
               </button>
             {/each}
           </div>
@@ -1422,7 +1427,7 @@
     <header class="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border px-6">
       <div class="flex items-center gap-2.5">
         <img src="/favicon.png" alt="Yomi" class="size-8 rounded-md dark:invert" />
-        <span class="text-base font-medium tracking-tight">Yomi</span>
+        <span class="text-base font-medium">Yomi</span>
       </div>
 
       <Tabs.Root
@@ -1454,12 +1459,12 @@
         >
           <SettingsIcon class="size-4" />
         </Button>
-        <Button variant="outline" size="sm" href="/write">
+        <Button variant="default" size="sm" href="/write">
           <PenLineIcon data-icon="inline-start" />
           {i18n.t("action.write")}
         </Button>
         <Button
-          variant={activeAccount ? "secondary" : "default"}
+          variant="secondary"
           size="sm"
           onclick={() => {
             authStatus = null;
@@ -1475,7 +1480,7 @@
       <div class="mx-auto flex max-w-5xl flex-col gap-6 px-8 py-10">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div class="flex items-baseline gap-2.5">
-            <h1 class="text-xl font-medium tracking-tight">
+            <h1 class="text-xl font-medium">
               {activeTab === "following"
                 ? i18n.t("tab.following")
                 : activeTab === "discover"
@@ -1538,7 +1543,6 @@
               <div class="relative flex-1">
                 <SearchIcon
                   class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-                  strokeWidth={1.5}
                 />
                 <Input
                   type="search"
@@ -1620,7 +1624,7 @@
                     <div class="flex min-w-0 flex-1 items-start">
                       <h2
                         class={cn(
-                          "line-clamp-2 text-base font-medium leading-snug tracking-tight",
+                          "line-clamp-2 text-base font-medium leading-snug",
                           doc.is_read && "font-normal text-muted-foreground"
                         )}
                       >
@@ -1631,10 +1635,7 @@
                     <div class="flex shrink-0 items-center gap-2 pt-0.5 text-xs text-muted-foreground tabular-nums">
                       <span>{formatDate(doc.published_at)}</span>
                       {#if doc.is_bookmarked}
-                        <BookmarkIcon
-                          class="size-4 fill-current text-primary"
-                          strokeWidth={1.5}
-                        />
+                        <BookmarkIcon class="size-4 fill-current text-primary" />
                       {/if}
                     </div>
                   </div>
@@ -1658,9 +1659,7 @@
                       <span>{i18n.t("common.minutes", { count: estimateMinutes(doc.content_length) })}</span>
                     {/if}
                     {#if doc.lang}
-                      <Badge variant="secondary" class="px-1.5 py-0 text-[11px] uppercase">
-                        {doc.lang}
-                      </Badge>
+                      <span class="font-mono text-[11px] text-muted-foreground/80">{doc.lang}</span>
                     {/if}
                     {#if activeTab === "bookmarked" && doc.bookmarked_at}
                       <span>· {i18n.t("common.savedOn", { date: formatDate(doc.bookmarked_at) })}</span>

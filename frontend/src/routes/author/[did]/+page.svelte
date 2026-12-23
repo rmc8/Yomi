@@ -223,7 +223,7 @@
         {i18n.t("action.list")}
       </Button>
       <Separator orientation="vertical" class="h-4" />
-      <span class="truncate text-sm font-medium tracking-tight">
+      <span class="truncate text-sm font-medium">
         {handle ? `@${handle}` : did}
       </span>
     </div>
@@ -279,7 +279,7 @@
           />
         {/if}
         <div class="flex min-w-0 flex-col gap-1">
-          <h1 class="text-2xl font-bold tracking-tight">
+          <h1 class="text-balance text-2xl font-bold tracking-[-0.01em]">
             {profile?.displayName || (profile?.handle ? `@${profile.handle}` : handle ? `@${handle}` : i18n.t("author.profileFallback"))}
           </h1>
           <p class="text-sm text-muted-foreground">

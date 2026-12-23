@@ -510,7 +510,7 @@
           {i18n.t("editor.hintSlash")}
         </span>
         <span class="inline-flex items-center gap-1.5">
-          <ImageIcon class="size-3.5" />
+          <ImageIcon class="size-4" />
           {i18n.t("editor.hintDrop")}
         </span>
       </div>
@@ -518,17 +518,6 @@
   {/if}
 
   <div bind:this={element} class="min-h-[28rem] w-full"></div>
-
-  <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/60 pt-2 text-[11px] text-muted-foreground/70">
-    <span class="inline-flex items-center gap-1.5">
-      <kbd class="inline-flex h-4 min-w-4 items-center justify-center rounded border border-border bg-muted px-1 font-mono text-[10px] text-foreground">/</kbd>
-      {i18n.t("editor.hintSlash")}
-    </span>
-    <span class="inline-flex items-center gap-1.5">
-      <ImageIcon class="size-3" />
-      {i18n.t("editor.hintDrop")}
-    </span>
-  </div>
 
   {#if dragActive || uploading}
     <div

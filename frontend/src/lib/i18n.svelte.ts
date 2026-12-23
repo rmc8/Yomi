@@ -75,10 +75,10 @@ const MESSAGES: Record<Locale, Record<string, string>> = {
     "write.block": "ブロック",
     "write.markdown": "Markdown",
     "write.preview": "プレビュー",
-    "write.titlePlaceholder": "記事タイトルを入力…",
+    "write.titlePlaceholder": "記事タイトル",
     "write.slug": "スラッグ",
     "write.tags": "タグ",
-    "write.description": "要約 (description)",
+    "write.description": "要約",
     "write.schedule": "予約投稿",
     "write.cover": "カバー画像",
     "author.sync": "PDS を同期",
@@ -153,10 +153,10 @@ const MESSAGES: Record<Locale, Record<string, string>> = {
     "write.block": "Block",
     "write.markdown": "Markdown",
     "write.preview": "Preview",
-    "write.titlePlaceholder": "Article title…",
+    "write.titlePlaceholder": "Article title",
     "write.slug": "Slug",
     "write.tags": "Tags",
-    "write.description": "Summary (description)",
+    "write.description": "Summary",
     "write.schedule": "Schedule",
     "write.cover": "Cover image",
     "author.sync": "Sync PDS",
@@ -231,10 +231,10 @@ const MESSAGES: Record<Locale, Record<string, string>> = {
     "write.block": "블록",
     "write.markdown": "Markdown",
     "write.preview": "미리보기",
-    "write.titlePlaceholder": "글 제목 입력…",
+    "write.titlePlaceholder": "글 제목",
     "write.slug": "슬러그",
     "write.tags": "태그",
-    "write.description": "요약 (description)",
+    "write.description": "요약",
     "write.schedule": "예약 게시",
     "write.cover": "커버 이미지",
     "author.sync": "PDS 동기화",
@@ -309,10 +309,10 @@ const MESSAGES: Record<Locale, Record<string, string>> = {
     "write.block": "Bloques",
     "write.markdown": "Markdown",
     "write.preview": "Vista previa",
-    "write.titlePlaceholder": "Título del artículo…",
+    "write.titlePlaceholder": "Título del artículo",
     "write.slug": "Slug",
     "write.tags": "Etiquetas",
-    "write.description": "Resumen (description)",
+    "write.description": "Resumen",
     "write.schedule": "Programar",
     "write.cover": "Imagen de portada",
     "author.sync": "Sincronizar PDS",
@@ -387,10 +387,10 @@ const MESSAGES: Record<Locale, Record<string, string>> = {
     "write.block": "Blocos",
     "write.markdown": "Markdown",
     "write.preview": "Pré-visualizar",
-    "write.titlePlaceholder": "Título do artigo…",
+    "write.titlePlaceholder": "Título do artigo",
     "write.slug": "Slug",
     "write.tags": "Tags",
-    "write.description": "Resumo (description)",
+    "write.description": "Resumo",
     "write.schedule": "Agendar",
     "write.cover": "Imagem de capa",
     "author.sync": "Sincronizar PDS",
@@ -465,10 +465,10 @@ const MESSAGES: Record<Locale, Record<string, string>> = {
     "write.block": "Blocs",
     "write.markdown": "Markdown",
     "write.preview": "Aperçu",
-    "write.titlePlaceholder": "Titre de l’article…",
+    "write.titlePlaceholder": "Titre de l’article",
     "write.slug": "Slug",
     "write.tags": "Étiquettes",
-    "write.description": "Résumé (description)",
+    "write.description": "Résumé",
     "write.schedule": "Programmer",
     "write.cover": "Image de couverture",
     "author.sync": "Synchroniser le PDS",
@@ -543,10 +543,10 @@ const MESSAGES: Record<Locale, Record<string, string>> = {
     "write.block": "Blöcke",
     "write.markdown": "Markdown",
     "write.preview": "Vorschau",
-    "write.titlePlaceholder": "Artikeltitel…",
+    "write.titlePlaceholder": "Artikeltitel",
     "write.slug": "Slug",
     "write.tags": "Tags",
-    "write.description": "Zusammenfassung (description)",
+    "write.description": "Zusammenfassung",
     "write.schedule": "Planen",
     "write.cover": "Titelbild",
     "author.sync": "PDS synchronisieren",
@@ -581,9 +581,14 @@ function detectInitialLocale(): Locale {
 class I18nStore {
   locale = $state<Locale>(detectInitialLocale());
 
+  constructor() {
+    if (browser) document.documentElement.lang = this.locale;
+  }
+
   set(next: Locale) {
     this.locale = next;
     if (browser) {
+      document.documentElement.lang = next;
       localStorage.setItem(STORAGE_KEY, next);
       void setBackendLocale(next).catch(() => {});
     }
