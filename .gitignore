@@ -1,5 +1,19 @@
 .ignore
 .pi/
+.idea/
+.vscode/
+
+# Signing keys and certificates
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+*.provisionprofile
+*.cer
+*.crt
 
 # Created by https://www.toptal.com/developers/gitignore/api/rust,node,svelte,web,linux,macos,windows
 # Edit at https://www.toptal.com/developers/gitignore?templates=rust,node,svelte,web,linux,macos,windows
