@@ -57,6 +57,20 @@ impl Database {
         mapped.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Updates the cached handle for an account without changing its active state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn update_account_handle(&self, did: &str, handle: &str) -> Result<(), AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        conn.execute(
+            "UPDATE accounts SET handle = ?1 WHERE did = ?2",
+            params![handle, did],
+        )?;
+        Ok(())
+    }
+
     /// Marks the given account DID as active and deactivates others.
     ///
     /// # Errors

@@ -60,7 +60,16 @@ pub async fn auth_login_oauth(
         crate::auth::oauth::login_with_oauth(&app, &handle, &fallback_dir, locale.as_deref())
             .await?;
     let actor = crate::atproto::resolve_actor(http.inner(), &result.did).await?;
-    let handle_value = actor.handle.clone().unwrap_or_else(|| result.did.clone());
+    let typed_handle = handle.trim().trim_start_matches('@');
+    let handle_value = actor
+        .handle
+        .clone()
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            (!typed_handle.is_empty() && !typed_handle.starts_with("did:"))
+                .then(|| typed_handle.to_string())
+        })
+        .unwrap_or_else(|| result.did.clone());
     db.upsert_account(&result.did, &handle_value, &actor.pds_url, "oauth")?;
     Ok(crate::auth::AccountSummary {
         did: result.did,
@@ -77,10 +86,24 @@ pub async fn auth_login_oauth(
 ///
 /// Returns [`AppError`] on database failure.
 #[tauri::command]
-pub fn accounts_list(
+pub async fn accounts_list(
     db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
 ) -> Result<Vec<crate::auth::AccountSummary>, AppError> {
-    db.list_accounts()
+    let mut accounts = db.list_accounts()?;
+    for account in &mut accounts {
+        if account.handle.trim().is_empty() || account.handle.starts_with("did:") {
+            if let Ok(profile) =
+                crate::atproto::get_actor_profile(http.inner(), &account.did).await
+            {
+                if !profile.handle.is_empty() {
+                    db.update_account_handle(&account.did, &profile.handle)?;
+                    account.handle = profile.handle;
+                }
+            }
+        }
+    }
+    Ok(accounts)
 }
 
 /// Switches the active account to the given DID.

@@ -14,7 +14,7 @@ pub async fn resolve_actor(
     handle_or_did: &str,
 ) -> Result<ResolvedActor, AppError> {
     let trimmed = handle_or_did.trim().trim_start_matches('@');
-    let (did, handle) = if trimmed.starts_with("did:") {
+    let (did, handle_from_input) = if trimmed.starts_with("did:") {
         (trimmed.to_string(), None)
     } else {
         let request: ResolveHandle =
@@ -27,43 +27,37 @@ pub async fn resolve_actor(
         (output.did.to_string(), Some(trimmed.to_string()))
     };
 
-    let pds_url = if did.starts_with("did:plc:") {
-        let doc: DidDocument = client
-            .get(format!("{PLC_DIRECTORY_BASE}/{did}"))
-            .send()
-            .await
-            .map_err(|err| AppError::Network(err.to_string()))?
-            .error_for_status()
-            .map_err(|err| AppError::Network(err.to_string()))?
-            .json()
-            .await
-            .map_err(|err| AppError::Network(err.to_string()))?;
-        doc.service
-            .unwrap_or_default()
-            .into_iter()
-            .find(|svc| svc.id == "#atproto_pds")
-            .map(|svc| svc.service_endpoint)
-            .ok_or_else(|| AppError::Network(format!("no #atproto_pds service for {did}")))?
+    let doc_url = if did.starts_with("did:plc:") {
+        format!("{PLC_DIRECTORY_BASE}/{did}")
     } else if let Some(domain) = did.strip_prefix("did:web:") {
-        let doc: DidDocument = client
-            .get(format!("https://{domain}/.well-known/did.json"))
-            .send()
-            .await
-            .map_err(|err| AppError::Network(err.to_string()))?
-            .error_for_status()
-            .map_err(|err| AppError::Network(err.to_string()))?
-            .json()
-            .await
-            .map_err(|err| AppError::Network(err.to_string()))?;
-        doc.service
-            .unwrap_or_default()
-            .into_iter()
-            .find(|svc| svc.id == "#atproto_pds")
-            .map(|svc| svc.service_endpoint)
-            .ok_or_else(|| AppError::Network(format!("no #atproto_pds service for {did}")))?
+        format!("https://{domain}/.well-known/did.json")
     } else {
         return Err(AppError::Network(format!("unsupported DID method: {did}")));
     };
+
+    let doc: DidDocument = client
+        .get(doc_url)
+        .send()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .json()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?;
+    let pds_url = doc
+        .service
+        .unwrap_or_default()
+        .into_iter()
+        .find(|svc| svc.id == "#atproto_pds")
+        .map(|svc| svc.service_endpoint)
+        .ok_or_else(|| AppError::Network(format!("no #atproto_pds service for {did}")))?;
+    let handle = handle_from_input.or_else(|| {
+        doc.also_known_as
+            .iter()
+            .find_map(|aka| aka.strip_prefix("at://").map(str::to_string))
+            .filter(|h| !h.is_empty())
+    });
 
     Ok(ResolvedActor {
         did,
