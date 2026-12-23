@@ -766,3 +766,36 @@ pub async fn list_subscriptions(
     }
     Ok(out)
 }
+
+/// Public Bluesky profile summary from `app.bsky.actor.getProfile`.
+#[derive(Debug, Clone, serde::Serialize, Deserialize)]
+pub struct ActorProfile {
+    pub did: String,
+    pub handle: String,
+    #[serde(rename = "displayName")]
+    pub display_name: Option<String>,
+    pub description: Option<String>,
+    pub avatar: Option<String>,
+}
+
+/// Fetches a public Bluesky profile for the given DID or handle.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the request fails.
+pub async fn get_actor_profile(
+    client: &reqwest::Client,
+    actor: &str,
+) -> Result<ActorProfile, AppError> {
+    client
+        .get("https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile")
+        .query(&[("actor", actor)])
+        .send()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .json::<ActorProfile>()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))
+}

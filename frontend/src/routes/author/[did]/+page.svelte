@@ -11,12 +11,14 @@
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import {
     formatError,
+    getActorProfile,
     listAccounts,
     listDocuments,
     listPublications,
     listSubscriptions,
     subscribePublication,
     syncActor,
+    type ActorProfile,
     type PublicationRecord,
     type SubscriptionRecord
   } from "$lib/api";
@@ -28,6 +30,7 @@
   let publications = $state<PublicationRecord[]>([]);
   let documents = $state<DocumentRecord[]>([]);
   let subscriptions = $state<SubscriptionRecord[]>([]);
+  let profile = $state<ActorProfile | null>(null);
   let activeAccountDid = $state<string | null>(null);
   let subscribedUris = $state<string[]>([]);
   let subscribingUri = $state<string | null>(null);
@@ -68,7 +71,7 @@
       if (syncRemote) {
         await syncActor(did);
       }
-      const [pubs, docs, subs] = await Promise.all([
+      const [pubs, docs, subs, prof] = await Promise.all([
         listPublications(did),
         listDocuments({
           scope: "all",
@@ -76,11 +79,13 @@
           include_future: true,
           limit: 200
         }),
-        listSubscriptions(did).catch(() => [] as SubscriptionRecord[])
+        listSubscriptions(did).catch(() => [] as SubscriptionRecord[]),
+        getActorProfile(did).catch(() => null)
       ]);
       publications = pubs;
       documents = docs;
       subscriptions = subs;
+      profile = prof;
       currentPage = 1;
     } catch (err) {
       statusMessage = formatError(err);
@@ -147,11 +152,29 @@
 
   <main class="flex-1 overflow-y-auto">
     <div class="mx-auto flex max-w-4xl flex-col gap-6 px-8 py-10">
-      <div class="flex flex-col gap-1">
-        <h1 class="text-2xl font-medium tracking-tight">
-          {handle ? `@${handle}` : "著者プロフィール"}
-        </h1>
-        <p class="font-mono text-xs text-muted-foreground">{did}</p>
+      <div class="flex items-start gap-4">
+        {#if profile?.avatar}
+          <img
+            src={profile.avatar}
+            alt={profile.displayName ?? profile.handle}
+            class="size-16 shrink-0 rounded-full border border-border object-cover"
+            loading="lazy"
+          />
+        {/if}
+        <div class="flex min-w-0 flex-col gap-1">
+          <h1 class="text-2xl font-medium tracking-tight">
+            {profile?.displayName || (profile?.handle ? `@${profile.handle}` : handle ? `@${handle}` : "著者プロフィール")}
+          </h1>
+          <p class="text-sm text-muted-foreground">
+            @{profile?.handle ?? handle ?? did}
+          </p>
+          {#if profile?.description}
+            <p class="mt-2 whitespace-pre-line text-sm leading-relaxed text-foreground/90">
+              {profile.description}
+            </p>
+          {/if}
+          <p class="mt-1 font-mono text-xs text-muted-foreground">{did}</p>
+        </div>
       </div>
 
       {#if statusMessage}

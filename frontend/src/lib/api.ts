@@ -156,3 +156,15 @@ export interface SubscriptionRecord {
 export function listSubscriptions(handleOrDid: string): Promise<SubscriptionRecord[]> {
   return invoke<SubscriptionRecord[]>("subscriptions_list", { handleOrDid });
 }
+
+export interface ActorProfile {
+  did: string;
+  handle: string;
+  displayName?: string | null;
+  description?: string | null;
+  avatar?: string | null;
+}
+
+export function getActorProfile(actor: string): Promise<ActorProfile> {
+  return invoke<ActorProfile>("actors_get_profile", { actor });
+}

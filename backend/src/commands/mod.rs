@@ -421,6 +421,19 @@ pub async fn subscriptions_list(
     crate::atproto::list_subscriptions(&http, &handle_or_did).await
 }
 
+/// Fetches a public Bluesky profile (avatar, displayName, bio) for a DID or handle.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the request fails.
+#[tauri::command]
+pub async fn actors_get_profile(
+    http: State<'_, reqwest::Client>,
+    actor: String,
+) -> Result<crate::atproto::ActorProfile, AppError> {
+    crate::atproto::get_actor_profile(&http, &actor).await
+}
+
 /// Deletes a `site.standard.document` record from the active account's PDS.
 ///
 /// # Errors
