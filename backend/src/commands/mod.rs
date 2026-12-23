@@ -193,3 +193,53 @@ pub async fn discover_search(
     db.upsert_documents_batch(&docs)?;
     Ok(docs.len())
 }
+
+/// Logs in with an AT Protocol App Password and stores account metadata in SQLite.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if authentication or database write fails.
+#[tauri::command]
+pub async fn auth_login_app_password(
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    handle: String,
+    password: String,
+) -> Result<crate::auth::AccountSummary, AppError> {
+    let session = crate::auth::login_with_app_password(&http, &handle, &password).await?;
+    db.upsert_account(
+        &session.did,
+        &session.handle,
+        &session.pds_url,
+        "app_password",
+    )?;
+    Ok(crate::auth::AccountSummary {
+        did: session.did,
+        handle: session.handle,
+        pds_url: session.pds_url,
+        auth_type: "app_password".to_string(),
+        is_active: true,
+    })
+}
+
+/// Lists saved AT Protocol accounts.
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn accounts_list(
+    db: State<'_, Database>,
+) -> Result<Vec<crate::auth::AccountSummary>, AppError> {
+    db.list_accounts()
+}
+
+/// Logs out an account and removes its metadata from SQLite.
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn auth_logout(db: State<'_, Database>, did: String) -> Result<(), AppError> {
+    db.delete_account(&did)
+}

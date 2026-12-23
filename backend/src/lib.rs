@@ -1,4 +1,5 @@
 pub mod atproto;
+pub mod auth;
 pub mod commands;
 pub mod db;
 pub mod error;
@@ -47,6 +48,9 @@ pub fn run() {
             commands::actors_search,
             commands::documents_fetch_discover,
             commands::discover_search,
+            commands::auth_login_app_password,
+            commands::accounts_list,
+            commands::auth_logout,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

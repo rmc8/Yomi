@@ -29,6 +29,7 @@ dom_smoothie = "0.20.0"
 ammonia = "4.2.6"
 encoding_rs = "0.8.44"
 tauri-plugin-opener = "2.7.3"
+keyring = "4.2.0"
 
 [lints.rust]
 unsafe_code = "forbid"
