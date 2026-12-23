@@ -103,6 +103,7 @@
   let loginHandle = $state("");
   let loginPassword = $state("");
   let loggingIn = $state(false);
+  let showAppPassword = $state(false);
   let authStatus = $state<string | null>(null);
   let readerPane: HTMLElement | undefined = $state();
   let scrollProgress = $state(0);
@@ -462,6 +463,10 @@
     } catch (err) {
       authStatus = `ログアウトに失敗しました: ${formatError(err)}`;
     }
+  }
+
+  function shortDid(did: string): string {
+    return did.length > 28 ? `${did.slice(0, 18)}…${did.slice(-6)}` : did;
   }
 
   onMount(() => {
@@ -912,32 +917,42 @@
 </AlertDialog.Root>
 
 <Dialog.Root bind:open={accountDialogOpen}>
-  <Dialog.Content class="sm:max-w-lg">
+  <Dialog.Content class="sm:max-w-md">
     <Dialog.Header>
       <Dialog.Title>アカウント</Dialog.Title>
       <Dialog.Description>
-        複数アカウントを追加して切り替えられます。認証情報は OS キーチェーンに保存されます。
+        AT Protocol アカウントでログインして、複数アカウントを切り替えられます。
       </Dialog.Description>
     </Dialog.Header>
 
-    {#if accounts.length > 0}
-      <ul class="flex flex-col divide-y divide-border rounded-md border border-border">
-        {#each accounts as acc (acc.did)}
-          <li class="flex items-center justify-between gap-3 px-3 py-2">
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2">
-                <p class="truncate text-sm font-medium">@{acc.handle}</p>
-                {#if acc.is_active}
-                  <Badge variant="secondary" class="px-1.5 py-0 text-[10px]">使用中</Badge>
-                {/if}
+    <div class="flex flex-col gap-4">
+      {#if accounts.length > 0}
+        <div class="flex flex-col gap-1.5">
+          {#each accounts as acc (acc.did)}
+            <div
+              class={cn(
+                "flex items-center gap-2.5 rounded-lg border px-3 py-2",
+                acc.is_active ? "border-border bg-accent/50" : "border-transparent"
+              )}
+            >
+              <div
+                class="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary"
+              >
+                {acc.handle.slice(0, 1).toUpperCase() || "Y"}
               </div>
-              <p class="truncate text-xs text-muted-foreground">{acc.did}</p>
-            </div>
-            <div class="flex shrink-0 items-center gap-1.5">
-              {#if !acc.is_active}
+              <div class="min-w-0 flex-1 leading-tight">
+                <div class="truncate text-sm font-medium">@{acc.handle}</div>
+                <div class="truncate text-xs text-muted-foreground">{shortDid(acc.did)}</div>
+              </div>
+              {#if acc.is_active}
+                <span class="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  <span class="size-1.5 rounded-full bg-primary"></span>
+                  使用中
+                </span>
+              {:else}
                 <Button
                   type="button"
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   onclick={() => void handleSwitchAccount(acc.did)}
                 >
@@ -946,85 +961,70 @@
               {/if}
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 onclick={() => void handleLogout(acc.did)}
               >
-                ログアウト
+                削除
               </Button>
             </div>
-          </li>
-        {/each}
-      </ul>
-    {/if}
+          {/each}
+        </div>
+        <Separator />
+      {/if}
 
-    <Tabs.Root value="oauth">
-      <Tabs.List class="grid w-full grid-cols-2">
-        <Tabs.Trigger value="oauth">OAuth（推奨）</Tabs.Trigger>
-        <Tabs.Trigger value="app-password">App Password</Tabs.Trigger>
-      </Tabs.List>
-
-      <Tabs.Content value="oauth" class="flex flex-col gap-3 pt-3">
+      <div class="flex flex-col gap-3">
         <Input
-          placeholder="handle (例: example.bsky.social / 空欄でも可)"
+          placeholder="handle (例: example.bsky.social / 空欄可)"
           autocapitalize="none"
           autocorrect="off"
           autocomplete="off"
           spellcheck={false}
           bind:value={loginHandle}
         />
-        {#if authStatus}
-          <p class="text-sm text-muted-foreground">{authStatus}</p>
-        {/if}
-        <Dialog.Footer>
-          <Button type="button" variant="outline" onclick={() => (accountDialogOpen = false)}>
-            閉じる
-          </Button>
-          <Button
-            type="button"
-            disabled={loggingIn}
-            onclick={() => void handleOAuthLogin()}
-          >
-            {loggingIn ? "ログイン中..." : "ブラウザでログイン"}
-          </Button>
-        </Dialog.Footer>
-      </Tabs.Content>
-
-      <Tabs.Content value="app-password" class="pt-3">
-        <form
-          class="flex flex-col gap-3"
-          onsubmit={(e) => {
-            e.preventDefault();
-            void handleLogin();
-          }}
+        <Button
+          type="button"
+          class="w-full"
+          disabled={loggingIn}
+          onclick={() => void handleOAuthLogin()}
         >
-          <Input
-            placeholder="handle (例: example.bsky.social)"
-            autocapitalize="none"
-            autocorrect="off"
-            autocomplete="off"
-            spellcheck={false}
-            bind:value={loginHandle}
-          />
-          <Input
-            type="password"
-            placeholder="App Password (xxxx-xxxx-xxxx-xxxx)"
-            bind:value={loginPassword}
-          />
-          {#if authStatus}
-            <p class="text-sm text-muted-foreground">{authStatus}</p>
-          {/if}
-          <Dialog.Footer>
-            <Button type="button" variant="outline" onclick={() => (accountDialogOpen = false)}>
-              閉じる
+          {loggingIn ? "ログイン中..." : "ブラウザでログイン (OAuth)"}
+        </Button>
+
+        <div class="flex justify-center">
+          <button
+            type="button"
+            class="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            onclick={() => (showAppPassword = !showAppPassword)}
+          >
+            {showAppPassword ? "App Password を閉じる" : "App Password でログインする"}
+          </button>
+        </div>
+
+        {#if showAppPassword}
+          <form
+            class="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3"
+            onsubmit={(e) => {
+              e.preventDefault();
+              void handleLogin();
+            }}
+          >
+            <Input
+              type="password"
+              placeholder="App Password (xxxx-xxxx-xxxx-xxxx)"
+              bind:value={loginPassword}
+            />
+            <Button type="submit" variant="secondary" class="w-full" disabled={loggingIn}>
+              {loggingIn ? "ログイン中..." : "App Password でログイン"}
             </Button>
-            <Button type="submit" disabled={loggingIn}>
-              {loggingIn ? "ログイン中..." : "ログイン"}
-            </Button>
-          </Dialog.Footer>
-        </form>
-      </Tabs.Content>
-    </Tabs.Root>
+          </form>
+        {/if}
+
+        {#if authStatus}
+          <p class="text-xs text-muted-foreground">{authStatus}</p>
+        {/if}
+      </div>
+    </div>
   </Dialog.Content>
 </Dialog.Root>
 
