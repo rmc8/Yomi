@@ -171,7 +171,7 @@
           scope: "all",
           author_did: did,
           include_future: true,
-          limit: 200
+          limit: 5000
         }),
         listSubscriptions(did).catch(() => [] as SubscriptionRecord[]),
         getActorProfile(did).catch(() => null),

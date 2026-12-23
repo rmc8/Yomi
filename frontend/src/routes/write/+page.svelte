@@ -161,7 +161,7 @@
       scope: "all",
       author_did: activeAccountDid,
       include_future: true,
-      limit: 200
+      limit: 5000
     });
   }
 

@@ -141,6 +141,9 @@
   let searchQuery = $state("");
   let loading = $state(false);
   let errorMessage = $state<string | null>(null);
+  const LIST_PAGE_SIZE = 200;
+  let hasMore = $state(false);
+  let loadingMore = $state(false);
   let confirmRemoveBookmarkOpen = $state(false);
   let syncDialogOpen = $state(false);
   let syncHandle = $state("");
@@ -509,6 +512,7 @@
     try {
       const filter = buildFilter();
       const q = searchQuery.trim();
+      hasMore = false;
       if (q && activeTab === "discover") {
         try {
           documents = await discoverSearch(q, filter, 50);
@@ -517,13 +521,39 @@
           documents = await searchDocuments(q, filter);
           searchNotice = i18n.t("list.localFallback");
         }
+      } else if (q) {
+        documents = await searchDocuments(q, filter);
       } else {
-        documents = q ? await searchDocuments(q, filter) : await listDocuments(filter);
+        const page = await listDocuments({ ...filter, limit: LIST_PAGE_SIZE, offset: 0 });
+        documents = page;
+        hasMore = page.length === LIST_PAGE_SIZE;
       }
     } catch (err) {
       errorMessage = String(err);
     } finally {
       loading = false;
+    }
+  }
+
+  async function loadMore() {
+    if (loadingMore || !hasMore) return;
+    loadingMore = true;
+    try {
+      const filter = buildFilter();
+      const page = await listDocuments({
+        ...filter,
+        limit: LIST_PAGE_SIZE,
+        offset: documents.length
+      });
+      if (page.length > 0) {
+        const seen = new Set(documents.map((d) => d.uri));
+        documents = [...documents, ...page.filter((d) => !seen.has(d.uri))];
+      }
+      hasMore = page.length === LIST_PAGE_SIZE;
+    } catch (err) {
+      errorMessage = String(err);
+    } finally {
+      loadingMore = false;
     }
   }
 
@@ -1640,6 +1670,19 @@
               </li>
             {/each}
           </ul>
+          {#if hasMore}
+            <div class="flex justify-center pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={loadingMore}
+                onclick={() => void loadMore()}
+              >
+                {loadingMore ? i18n.t("list.loadingMore") : i18n.t("list.loadMore")}
+              </Button>
+            </div>
+          {/if}
         {/if}
       </div>
     </main>
