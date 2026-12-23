@@ -475,9 +475,19 @@
     return did.length > 28 ? `${did.slice(0, 18)}…${did.slice(-6)}` : did;
   }
 
-  onMount(() => {
+  onMount(async () => {
     void refreshList();
     void refreshAccounts();
+    const params = new URLSearchParams(window.location.search);
+    const openUri = params.get("open");
+    if (openUri) {
+      try {
+        const doc = await getDocument(openUri);
+        await openDoc(doc);
+      } catch (err) {
+        errorMessage = formatError(err);
+      }
+    }
   });
 </script>
 

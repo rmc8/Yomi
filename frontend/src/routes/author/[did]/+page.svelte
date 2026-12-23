@@ -266,7 +266,12 @@
             {#each pagedDocuments as doc (doc.uri)}
               <li class="flex flex-col gap-1 py-4">
                 <div class="flex items-baseline justify-between gap-4">
-                  <span class="text-base font-medium">{doc.title || "無題の記事"}</span>
+                  <a
+                    href="/?open={encodeURIComponent(doc.uri)}"
+                    class="text-base font-medium underline-offset-4 hover:underline"
+                  >
+                    {doc.title || "無題の記事"}
+                  </a>
                   <span class="shrink-0 text-xs text-muted-foreground tabular-nums">
                     {formatDate(doc.published_at)}
                   </span>
