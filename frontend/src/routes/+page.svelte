@@ -1240,8 +1240,8 @@
       onscroll={handleScroll}
       class="flex-1 overflow-y-auto"
     >
-      <div class="mx-auto flex max-w-6xl gap-10 px-10 py-14">
-        <article class="flex min-w-0 max-w-3xl flex-1 flex-col gap-6">
+      <div class="mx-auto flex max-w-[86rem] gap-10 px-10 py-14">
+        <article class="flex min-w-0 max-w-5xl flex-1 flex-col gap-6">
         <div class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
             <span>{formatDate(selectedDoc.published_at)}</span>

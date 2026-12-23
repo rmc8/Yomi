@@ -730,7 +730,7 @@
     <!-- Editor / Preview -->
     <main class="flex min-w-0 flex-1 flex-col overflow-y-auto">
       <div class="flex flex-1 flex-col px-10 py-8">
-        <div class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4">
+        <div class="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4">
         {#if displayedCoverUrl}
           <img
             src={displayedCoverUrl}
