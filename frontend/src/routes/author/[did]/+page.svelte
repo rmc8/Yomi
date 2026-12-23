@@ -151,7 +151,7 @@
   </header>
 
   <main class="flex-1 overflow-y-auto">
-    <div class="mx-auto flex max-w-4xl flex-col gap-6 px-8 py-10">
+    <div class="mx-auto flex max-w-5xl flex-col gap-6 px-8 py-10">
       <div class="flex items-start gap-4">
         {#if profile?.avatar}
           <img
@@ -162,7 +162,7 @@
           />
         {/if}
         <div class="flex min-w-0 flex-col gap-1">
-          <h1 class="text-2xl font-medium tracking-tight">
+          <h1 class="text-2xl font-bold tracking-tight">
             {profile?.displayName || (profile?.handle ? `@${profile.handle}` : handle ? `@${handle}` : "著者プロフィール")}
           </h1>
           <p class="text-sm text-muted-foreground">

@@ -410,7 +410,7 @@
 
     <!-- Editor / Preview -->
     <main class="flex min-w-0 flex-1 flex-col overflow-y-auto">
-      <div class="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-10 py-8">
+      <div class="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 px-10 py-8">
         {#if coverImageUrl}
           <img
             src={coverImageUrl}
@@ -446,7 +446,14 @@
         </div>
 
         {#if statusMessage}
-          <p class="text-xs text-muted-foreground">{statusMessage}</p>
+          <p
+            class={cn(
+              "text-xs",
+              statusMessage.includes("失敗") ? "text-destructive" : "text-muted-foreground"
+            )}
+          >
+            {statusMessage}
+          </p>
         {/if}
 
         <Separator />
