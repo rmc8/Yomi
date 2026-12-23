@@ -11,12 +11,14 @@
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SaveIcon from "@lucide/svelte/icons/save";
+  import SendIcon from "@lucide/svelte/icons/send";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import {
     deleteDraft,
     formatError,
     listAccounts,
     listDrafts,
+    publishDocument,
     saveDraft
   } from "$lib/api";
   import type { AccountSummary, DraftRecord } from "$lib/types";
@@ -30,6 +32,7 @@
   let body = $state("");
   let mode = $state<"edit" | "preview">("edit");
   let saving = $state(false);
+  let publishing = $state(false);
   let statusMessage = $state<string | null>(null);
 
   const activeAccountDid = $derived(
@@ -112,6 +115,34 @@
     }
   }
 
+  async function handlePublish() {
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle || !body.trim()) {
+      statusMessage = "タイトルと本文を入力してください";
+      return;
+    }
+    publishing = true;
+    statusMessage = null;
+    try {
+      const tags = tagsInput
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const res = await publishDocument({
+        title: trimmedTitle,
+        slug: slug.trim() || null,
+        body_markdown: body,
+        tags,
+        site_uri: null
+      });
+      statusMessage = `PDS に公開しました: ${res.uri}`;
+    } catch (err) {
+      statusMessage = `公開に失敗しました: ${formatError(err)}`;
+    } finally {
+      publishing = false;
+    }
+  }
+
   function formatDate(iso: string): string {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
@@ -164,9 +195,14 @@
         </Button>
       {/if}
 
-      <Button size="sm" disabled={saving} onclick={() => void handleSave()}>
+      <Button variant="outline" size="sm" disabled={saving} onclick={() => void handleSave()}>
         <SaveIcon data-icon="inline-start" />
         {saving ? "保存中..." : "保存"}
+      </Button>
+
+      <Button size="sm" disabled={publishing} onclick={() => void handlePublish()}>
+        <SendIcon data-icon="inline-start" />
+        {publishing ? "公開中..." : "公開"}
       </Button>
     </div>
   </header>

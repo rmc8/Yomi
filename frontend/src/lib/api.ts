@@ -100,3 +100,20 @@ export function saveDraft(input: DraftInput): Promise<DraftRecord> {
 export function deleteDraft(id: string): Promise<void> {
   return invoke<void>("drafts_delete", { id });
 }
+
+export interface PublishDocumentInput {
+  title: string;
+  slug?: string | null;
+  body_markdown: string;
+  tags: string[];
+  site_uri?: string | null;
+}
+
+export interface PublishDocumentResult {
+  uri: string;
+  cid: string;
+}
+
+export function publishDocument(input: PublishDocumentInput): Promise<PublishDocumentResult> {
+  return invoke<PublishDocumentResult>("documents_publish", { input });
+}

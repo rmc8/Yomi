@@ -56,6 +56,7 @@ pub fn run() {
             commands::drafts_list,
             commands::drafts_save,
             commands::drafts_delete,
+            commands::documents_publish,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

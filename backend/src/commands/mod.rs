@@ -306,6 +306,34 @@ pub fn drafts_delete(db: State<'_, Database>, id: String) -> Result<(), AppError
     db.delete_draft(&id)
 }
 
+/// Publishes a draft as a `site.standard.document` record on the active account's PDS.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if no active account or stored session is found, or
+/// [`AppError::Network`] if publishing fails.
+#[tauri::command]
+pub async fn documents_publish(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    input: crate::auth::PublishDocumentInput,
+) -> Result<crate::auth::PublishDocumentResult, AppError> {
+    let accounts = db.list_accounts()?;
+    let active = accounts
+        .into_iter()
+        .find(|a| a.is_active)
+        .ok_or_else(|| AppError::NotFound("ログイン中のアカウントがありません".to_string()))?;
+    let fallback_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| AppError::Io(err.to_string()))?
+        .join("sessions");
+    let session = crate::auth::session_store::load_session(&active.did, &fallback_dir)?
+        .ok_or_else(|| AppError::NotFound("保存されたセッションがありません。再ログインしてください".to_string()))?;
+    crate::auth::publish_document(&http, &session, &input).await
+}
+
 /// Logs out an account and removes its metadata from SQLite.
 ///
 /// # Errors

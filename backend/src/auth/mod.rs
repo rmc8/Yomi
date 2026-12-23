@@ -80,3 +80,98 @@ pub async fn login_with_app_password(
         refresh_jwt: resp.refresh_jwt,
     })
 }
+
+/// Request payload for publishing a `site.standard.document` record to a PDS.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PublishDocumentInput {
+    pub title: String,
+    pub slug: Option<String>,
+    pub body_markdown: String,
+    pub tags: Vec<String>,
+    pub site_uri: Option<String>,
+}
+
+/// Response returned after publishing a `site.standard.document` record.
+#[derive(Debug, Clone, Serialize)]
+pub struct PublishDocumentResult {
+    pub uri: String,
+    pub cid: String,
+}
+
+#[derive(Debug, Serialize)]
+struct CreateRecordRequest<'a> {
+    repo: &'a str,
+    collection: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rkey: Option<&'a str>,
+    record: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateRecordResponse {
+    uri: String,
+    cid: String,
+}
+
+/// Publishes a `site.standard.document` record to the active account's PDS using
+/// `com.atproto.repo.createRecord` with `at.markpub.markdown` content.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the PDS rejects the request or cannot be reached.
+pub async fn publish_document(
+    client: &reqwest::Client,
+    session: &StoredSession,
+    input: &PublishDocumentInput,
+) -> Result<PublishDocumentResult, AppError> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut record = serde_json::json!({
+        "$type": "site.standard.document",
+        "title": input.title,
+        "textContent": input.body_markdown,
+        "content": {
+            "$type": "at.markpub.markdown",
+            "text": input.body_markdown,
+            "flavor": "gfm",
+        },
+        "publishedAt": now,
+    });
+    if let Some(obj) = record.as_object_mut() {
+        if !input.tags.is_empty() {
+            obj.insert("tags".to_string(), serde_json::json!(input.tags));
+        }
+        if let Some(site) = input.site_uri.as_deref().filter(|s| !s.trim().is_empty()) {
+            obj.insert("site".to_string(), serde_json::json!(site.trim()));
+        }
+        if let Some(slug) = input.slug.as_deref().filter(|s| !s.trim().is_empty()) {
+            obj.insert("path".to_string(), serde_json::json!(format!("/{}", slug.trim().trim_start_matches('/'))));
+        }
+    }
+
+    let url = format!(
+        "{}/xrpc/com.atproto.repo.createRecord",
+        session.pds_url.trim_end_matches('/')
+    );
+    let resp: CreateRecordResponse = client
+        .post(url)
+        .bearer_auth(&session.access_jwt)
+        .json(&CreateRecordRequest {
+            repo: &session.did,
+            collection: "site.standard.document",
+            rkey: None,
+            record,
+        })
+        .send()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .json()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?;
+
+    Ok(PublishDocumentResult {
+        uri: resp.uri,
+        cid: resp.cid,
+    })
+}
