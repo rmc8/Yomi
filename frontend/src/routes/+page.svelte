@@ -25,12 +25,10 @@
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import CompassIcon from "@lucide/svelte/icons/compass";
-  import MonitorIcon from "@lucide/svelte/icons/monitor";
-  import MoonIcon from "@lucide/svelte/icons/moon";
   import PenLineIcon from "@lucide/svelte/icons/pen-line";
-  import SunIcon from "@lucide/svelte/icons/sun";
-  import { i18n } from "$lib/i18n.svelte";
-  import { themeStore } from "$lib/theme.svelte";
+  import SettingsIcon from "@lucide/svelte/icons/settings";
+  import { i18n, LOCALE_OPTIONS, type Locale } from "$lib/i18n.svelte";
+  import { themeStore, type ThemeMode } from "$lib/theme.svelte";
   import {
     discoverSearch,
     fetchDiscover,
@@ -105,6 +103,7 @@
   let discoverNotice = $state<string | null>(null);
   let extractingReader = $state(false);
   let accountDialogOpen = $state(false);
+  let settingsDialogOpen = $state(false);
   let accounts = $state<AccountSummary[]>([]);
   let loginHandle = $state("");
   let loginPassword = $state("");
@@ -719,17 +718,11 @@
           variant="ghost"
           size="sm"
           class="size-8 p-0"
-          aria-label={i18n.t(`theme.${themeStore.mode}`)}
-          title={i18n.t(`theme.${themeStore.mode}`)}
-          onclick={() => themeStore.cycle()}
+          aria-label="設定"
+          title="設定"
+          onclick={() => (settingsDialogOpen = true)}
         >
-          {#if themeStore.mode === "light"}
-            <SunIcon class="size-4" />
-          {:else if themeStore.mode === "dark"}
-            <MoonIcon class="size-4" />
-          {:else}
-            <MonitorIcon class="size-4" />
-          {/if}
+          <SettingsIcon class="size-4" />
         </Button>
         <Button variant="outline" size="sm" href="/write">
           <PenLineIcon data-icon="inline-start" />
@@ -1153,5 +1146,59 @@
         </Button>
       </Dialog.Footer>
     </form>
+  </Dialog.Content>
+</Dialog.Root>
+
+<!-- Settings Dialog -->
+<Dialog.Root bind:open={settingsDialogOpen}>
+  <Dialog.Content class="sm:max-w-sm">
+    <Dialog.Header>
+      <Dialog.Title>設定</Dialog.Title>
+      <Dialog.Description>外観と表示言語を変更できます。</Dialog.Description>
+    </Dialog.Header>
+
+    <div class="flex flex-col gap-5 py-2">
+      <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">テーマ</span>
+        <Tabs.Root
+          value={themeStore.mode}
+          onValueChange={(v) => themeStore.set(v as ThemeMode)}
+        >
+          <Tabs.List class="grid w-full grid-cols-3">
+            <Tabs.Trigger value="system">システム</Tabs.Trigger>
+            <Tabs.Trigger value="light">ライト</Tabs.Trigger>
+            <Tabs.Trigger value="dark">ダーク</Tabs.Trigger>
+          </Tabs.List>
+        </Tabs.Root>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">表示言語</span>
+        <Select.Root
+          type="single"
+          value={i18n.locale}
+          onValueChange={(v) => i18n.set(v as Locale)}
+        >
+          <Select.Trigger class="w-full" aria-label="表示言語">
+            {LOCALE_OPTIONS.find((o) => o.value === i18n.locale)?.label ?? i18n.locale}
+          </Select.Trigger>
+          <Select.Content>
+            <Select.Group>
+              {#each LOCALE_OPTIONS as opt (opt.value)}
+                <Select.Item value={opt.value} label={opt.label}>
+                  {opt.label}
+                </Select.Item>
+              {/each}
+            </Select.Group>
+          </Select.Content>
+        </Select.Root>
+      </div>
+    </div>
+
+    <Dialog.Footer>
+      <Button type="button" variant="outline" onclick={() => (settingsDialogOpen = false)}>
+        閉じる
+      </Button>
+    </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>
