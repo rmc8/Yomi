@@ -11,6 +11,7 @@
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import {
     formatError,
+    listAccounts,
     listDocuments,
     listPublications,
     subscribePublication,
@@ -24,12 +25,15 @@
 
   let publications = $state<PublicationRecord[]>([]);
   let documents = $state<DocumentRecord[]>([]);
+  let activeAccountDid = $state<string | null>(null);
   let subscribedUris = $state<string[]>([]);
   let subscribingUri = $state<string | null>(null);
   let currentPage = $state(1);
   let loading = $state(true);
   let syncing = $state(false);
   let statusMessage = $state<string | null>(null);
+
+  const isSelf = $derived(activeAccountDid !== null && activeAccountDid === did);
 
   const handle = $derived(documents.find((d) => d.author_handle)?.author_handle ?? null);
   const totalPages = $derived(Math.max(1, Math.ceil(documents.length / PAGE_SIZE)));
@@ -91,8 +95,14 @@
     });
   }
 
-  onMount(() => {
-    void loadAuthor(false);
+  onMount(async () => {
+    try {
+      const accounts = await listAccounts();
+      activeAccountDid = (accounts.find((a) => a.is_active) ?? accounts[0])?.did ?? null;
+    } catch {
+      activeAccountDid = null;
+    }
+    await loadAuthor(false);
   });
 </script>
 
@@ -168,19 +178,21 @@
                   >
                     {pub.url}
                   </button>
-                  <Button
-                    variant={subscribedUris.includes(pub.uri) ? "secondary" : "default"}
-                    size="sm"
-                    class="h-7 shrink-0 px-2.5 text-xs"
-                    disabled={subscribingUri === pub.uri || subscribedUris.includes(pub.uri)}
-                    onclick={() => void handleSubscribe(pub.uri)}
-                  >
-                    {subscribedUris.includes(pub.uri)
-                      ? "購読済み"
-                      : subscribingUri === pub.uri
-                        ? "処理中..."
-                        : "購読"}
-                  </Button>
+                  {#if !isSelf}
+                    <Button
+                      variant={subscribedUris.includes(pub.uri) ? "secondary" : "default"}
+                      size="sm"
+                      class="h-7 shrink-0 px-2.5 text-xs"
+                      disabled={subscribingUri === pub.uri || subscribedUris.includes(pub.uri)}
+                      onclick={() => void handleSubscribe(pub.uri)}
+                    >
+                      {subscribedUris.includes(pub.uri)
+                        ? "購読済み"
+                        : subscribingUri === pub.uri
+                          ? "処理中..."
+                          : "購読"}
+                    </Button>
+                  {/if}
                 </div>
               </div>
             {/each}
