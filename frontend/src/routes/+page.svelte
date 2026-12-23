@@ -569,29 +569,20 @@
             <span>{formatDate(selectedDoc.published_at)}</span>
             {#if selectedDoc.author_handle}
               <span>·</span>
-              <button
-                type="button"
+              <a
+                href="/author/{encodeURIComponent(selectedDoc.author_did)}"
                 class="font-medium text-foreground/80 underline-offset-4 hover:underline"
-                onclick={() => {
-                  const target = selectedDoc?.author_handle ?? selectedDoc?.author_did;
-                  if (target) void openUrl(`https://bsky.app/profile/${target}`);
-                }}
               >
                 @{selectedDoc.author_handle}
-              </button>
+              </a>
             {:else if selectedDoc.author_did}
               <span>·</span>
-              <button
-                type="button"
+              <a
+                href="/author/{encodeURIComponent(selectedDoc.author_did)}"
                 class="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                onclick={() => {
-                  if (selectedDoc?.author_did) {
-                    void openUrl(`https://bsky.app/profile/${selectedDoc.author_did}`);
-                  }
-                }}
               >
-                Bluesky
-              </button>
+                著者プロフィール
+              </a>
             {/if}
             {#if selectedDoc.lang}
               <Badge variant="secondary" class="px-1.5 py-0 text-[11px] uppercase">
