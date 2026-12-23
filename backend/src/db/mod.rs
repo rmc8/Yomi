@@ -1217,8 +1217,8 @@ impl Database {
                 "INSERT INTO documents (
                     uri, cid, author_did, author_handle, site_ref, source_domain, title, path, canonical_url,
                     description, content_type, content_json, text_content, published_at, lang,
-                    tags_json, labels_json, cover_image_url, synced_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+                    tags_json, labels_json, cover_image_url, synced_at, extracted_html
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
                  ON CONFLICT(uri) DO UPDATE SET
                     cid = excluded.cid,
                     author_handle = COALESCE(excluded.author_handle, documents.author_handle),
@@ -1231,6 +1231,7 @@ impl Database {
                     content_type = excluded.content_type,
                     content_json = excluded.content_json,
                     text_content = COALESCE(excluded.text_content, documents.text_content),
+                    extracted_html = COALESCE(excluded.extracted_html, documents.extracted_html),
                     published_at = excluded.published_at,
                     lang = COALESCE(excluded.lang, documents.lang),
                     tags_json = excluded.tags_json,
@@ -1256,7 +1257,8 @@ impl Database {
                     doc.tags_json,
                     doc.labels_json,
                     doc.cover_image_url,
-                    now
+                    now,
+                    doc.extracted_html
                 ],
             )?;
             tx.execute("DELETE FROM documents_fts WHERE uri = ?1", params![doc.uri])?;

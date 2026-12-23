@@ -12,6 +12,7 @@ pub mod desktop;
 pub mod error;
 pub mod i18n;
 pub mod lang;
+pub mod mochott;
 pub mod reader;
 pub mod transfer;
 

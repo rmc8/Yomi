@@ -53,6 +53,7 @@ pub struct RemoteDocument {
     pub description: Option<String>,
     pub content_type: Option<String>,
     pub content_json: Option<String>,
+    pub extracted_html: Option<String>,
     pub text_content: Option<String>,
     pub published_at: String,
     pub lang: Option<String>,
@@ -423,6 +424,7 @@ pub async fn search_pub_search_documents(
             description,
             content_type: None,
             content_json: None,
+            extracted_html: None,
             text_content: None,
             published_at: item.created_at,
             lang,
@@ -496,6 +498,7 @@ pub async fn search_standard_reader_documents(
             description,
             content_type: None,
             content_json: None,
+            extracted_html: None,
             text_content: None,
             published_at: item.published_at.to_string(),
             lang,
@@ -608,6 +611,7 @@ pub async fn fetch_discover_documents(
             description,
             content_type,
             content_json,
+            extracted_html: None,
             text_content,
             published_at: published_at.to_string(),
             lang,
@@ -617,6 +621,203 @@ pub async fn fetch_discover_documents(
         });
     }
 
+    Ok(out)
+}
+
+/// Fetches the author's `site.mochott.profile` and maps it to a synthetic `RemotePublication`
+/// so Mochott blogs appear in publication lists and follow scoping.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the XRPC call fails.
+pub async fn list_mochott_publication(
+    client: &reqwest::Client,
+    actor: &ResolvedActor,
+) -> Result<Option<RemotePublication>, AppError> {
+    let profiles = fetch_all_records(client, &actor.pds_url, &actor.did, "site.mochott.profile", 2)
+        .await?;
+    let profile = profiles.iter().find(|p| {
+        p.uri
+            .rsplit('/')
+            .next()
+            .is_some_and(|rkey| rkey == "self")
+    });
+    let Some(profile) = profile else {
+        return Ok(None);
+    };
+    let url = profile
+        .value
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    if url.is_empty() {
+        return Ok(None);
+    }
+    let name = profile
+        .value
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&url)
+        .to_string();
+    let description = profile
+        .value
+        .get("description")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    Ok(Some(RemotePublication {
+        uri: profile.uri.clone(),
+        author_did: actor.did.clone(),
+        url,
+        name,
+        description,
+        show_in_discover: Some(true),
+    }))
+}
+
+/// Fetches `site.mochott.article` records for the resolved actor, converting their TipTap
+/// content to HTML/text and mapping them to the shared [`RemoteDocument`] shape.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the XRPC call fails.
+pub async fn list_mochott_articles(
+    client: &reqwest::Client,
+    actor: &ResolvedActor,
+) -> Result<Vec<RemoteDocument>, AppError> {
+    let records = fetch_all_records(
+        client,
+        &actor.pds_url,
+        &actor.did,
+        "site.mochott.article",
+        10,
+    )
+    .await?;
+    if records.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (profile_uri, profile_url) = {
+        let profiles = fetch_all_records(
+            client,
+            &actor.pds_url,
+            &actor.did,
+            "site.mochott.profile",
+            2,
+        )
+        .await?;
+        let uri = profiles.first().map(|p| p.uri.clone());
+        let url = profiles
+            .iter()
+            .find_map(|p| p.value.get("url").and_then(|v| v.as_str()).map(str::to_string));
+        (uri, url)
+    };
+    let base_url = profile_url.unwrap_or_default();
+
+    let mut out = Vec::new();
+    for env in records {
+        let title = env
+            .value
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if title.trim().is_empty() {
+            continue;
+        }
+        let published_at = env
+            .value
+            .get("createdAt")
+            .and_then(|v| v.as_str())
+            .or_else(|| env.value.get("updatedAt").and_then(|v| v.as_str()))
+            .unwrap_or_default()
+            .to_string();
+        if published_at.is_empty() {
+            continue;
+        }
+        let slug = env
+            .value
+            .get("slug")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let path = env
+            .value
+            .get("path")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let description = env
+            .value
+            .get("description")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let content = env.value.get("content").cloned().unwrap_or(serde_json::Value::Null);
+        let extracted_html = crate::mochott::render_tiptap_html(&content, &actor.pds_url, &actor.did, &base_url);
+        let text_content = env
+            .value
+            .get("textContent")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| crate::mochott::tiptap_plain_text(&content));
+        let tags_json = env.value.get("tags").map(std::string::ToString::to_string);
+        let labels_json = None;
+
+        let canonical_url = if !base_url.is_empty() {
+            let suffix = match (&slug, &path) {
+                (Some(s), _) if !s.is_empty() => format!("/{s}"),
+                (_, Some(p)) if !p.is_empty() => p.clone(),
+                _ => String::new(),
+            };
+            Some(format!("{}{}", base_url.trim_end_matches('/'), suffix))
+        } else {
+            None
+        };
+        let source_domain = canonical_url
+            .as_deref()
+            .and_then(|u| Url::parse(u).ok())
+            .and_then(|u| u.host_str().map(str::to_string));
+        let site_ref = profile_uri
+            .clone()
+            .unwrap_or_else(|| format!("at://{}/site.mochott.profile/self", actor.did));
+        let cover_image_url = env
+            .value
+            .get("coverImage")
+            .and_then(|c| c.get("ref"))
+            .and_then(|r| r.get("$link"))
+            .and_then(|l| l.as_str())
+            .map(|cid| {
+                format!(
+                    "{}/xrpc/com.atproto.sync.getBlob?did={}&cid={cid}",
+                    actor.pds_url.trim_end_matches('/'),
+                    actor.did
+                )
+            });
+        let lang_source = description
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&text_content);
+        let lang = detect_lang(lang_source);
+
+        out.push(RemoteDocument {
+            uri: env.uri,
+            cid: env.cid,
+            author_did: actor.did.clone(),
+            author_handle: actor.handle.clone(),
+            site_ref,
+            source_domain,
+            title: repair_mojibake(&title),
+            path,
+            canonical_url,
+            description,
+            content_type: Some("site.mochott.article".to_string()),
+            content_json: Some(content.to_string()),
+            extracted_html: Some(extracted_html),
+            text_content: Some(text_content),
+            published_at,
+            lang,
+            tags_json,
+            labels_json,
+            cover_image_url,
+        });
+    }
     Ok(out)
 }
 
@@ -786,6 +987,7 @@ pub async fn list_documents(
             description,
             content_type,
             content_json,
+            extracted_html: None,
             text_content,
             published_at: published_at.to_string(),
             lang,

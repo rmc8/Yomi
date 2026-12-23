@@ -237,7 +237,13 @@ async fn sync_actor_records(
     for pub_rec in &publications {
         db.upsert_publication(pub_rec)?;
     }
-    let docs = crate::atproto::list_documents(http, &actor, &publications).await?;
+    if let Ok(Some(mochott_pub)) = crate::atproto::list_mochott_publication(http, &actor).await {
+        db.upsert_publication(&mochott_pub)?;
+    }
+    let mut docs = crate::atproto::list_documents(http, &actor, &publications).await?;
+    if let Ok(mochott) = crate::atproto::list_mochott_articles(http, &actor).await {
+        docs.extend(mochott);
+    }
     db.upsert_documents_batch(&docs)?;
     Ok(docs.len())
 }
@@ -253,7 +259,13 @@ async fn sync_actor_records_pruned(
     for pub_rec in &publications {
         db.upsert_publication(pub_rec)?;
     }
-    let docs = crate::atproto::list_documents(http, actor, &publications).await?;
+    if let Ok(Some(mochott_pub)) = crate::atproto::list_mochott_publication(http, actor).await {
+        db.upsert_publication(&mochott_pub)?;
+    }
+    let mut docs = crate::atproto::list_documents(http, actor, &publications).await?;
+    if let Ok(mochott) = crate::atproto::list_mochott_articles(http, actor).await {
+        docs.extend(mochott);
+    }
     db.upsert_documents_batch(&docs)?;
     let keep: Vec<String> = docs.iter().map(|d| d.uri.clone()).collect();
     let pruned = db.prune_documents_not_in(&actor.did, &keep)?;
@@ -342,7 +354,13 @@ pub async fn documents_reconcile(
     for pub_rec in &publications {
         db.upsert_publication(pub_rec)?;
     }
-    let remote_docs = crate::atproto::list_documents(&http, &actor, &publications).await?;
+    if let Ok(Some(mochott_pub)) = crate::atproto::list_mochott_publication(&http, &actor).await {
+        db.upsert_publication(&mochott_pub)?;
+    }
+    let mut remote_docs = crate::atproto::list_documents(&http, &actor, &publications).await?;
+    if let Ok(mochott) = crate::atproto::list_mochott_articles(&http, &actor).await {
+        remote_docs.extend(mochott);
+    }
     let local_docs = db.list_documents(&DocumentFilter {
         scope: Some("all".to_string()),
         author_did: Some(actor.did.clone()),
