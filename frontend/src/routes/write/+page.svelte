@@ -1,17 +1,17 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { renderMarkdown } from "$lib/markdown";
-  import { i18n } from "$lib/i18n.svelte";
-  import { cn } from "$lib/utils";
-  import { Button } from "$lib/components/ui/button";
-  import { Input } from "$lib/components/ui/input";
-  import { Separator } from "$lib/components/ui/separator";
-  import * as AlertDialog from "$lib/components/ui/alert-dialog";
-  import * as Dialog from "$lib/components/ui/dialog";
-  import * as Select from "$lib/components/ui/select";
-  import * as Tabs from "$lib/components/ui/tabs";
-  import MarkdownEditor from "$lib/components/MarkdownEditor.svelte";
-  import RichEditor from "$lib/components/RichEditor.svelte";
+  import { renderMarkdown } from "#lib/markdown";
+  import { i18n } from "#lib/i18n.svelte";
+  import { cn } from "#lib/utils";
+  import { Button } from "#lib/components/ui/button";
+  import { Input } from "#lib/components/ui/input";
+  import { Separator } from "#lib/components/ui/separator";
+  import * as AlertDialog from "#lib/components/ui/alert-dialog";
+  import * as Dialog from "#lib/components/ui/dialog";
+  import * as Select from "#lib/components/ui/select";
+  import * as Tabs from "#lib/components/ui/tabs";
+  import MarkdownEditor from "#lib/components/MarkdownEditor.svelte";
+  import RichEditor from "#lib/components/RichEditor.svelte";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SaveIcon from "@lucide/svelte/icons/save";
@@ -35,9 +35,9 @@
     updateDocument,
     uploadCover,
     uploadImage
-  } from "$lib/api";
-  import type { PublicationRecord } from "$lib/api";
-  import type { AccountSummary, DocumentRecord, DraftRecord, DraftVersion } from "$lib/types";
+  } from "#lib/api";
+  import type { PublicationRecord } from "#lib/api";
+  import type { AccountSummary, DocumentRecord, DraftRecord, DraftVersion } from "#lib/types";
 
   let drafts = $state<DraftRecord[]>([]);
   let publishedDocs = $state<DocumentRecord[]>([]);

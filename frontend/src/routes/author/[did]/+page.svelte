@@ -2,12 +2,12 @@
   import { onMount } from "svelte";
   import { page } from "$app/state";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { Button } from "$lib/components/ui/button";
-  import { Badge } from "$lib/components/ui/badge";
-  import { Separator } from "$lib/components/ui/separator";
-  import { Skeleton } from "$lib/components/ui/skeleton";
-  import * as Select from "$lib/components/ui/select";
-  import { i18n } from "$lib/i18n.svelte";
+  import { Button } from "#lib/components/ui/button";
+  import { Badge } from "#lib/components/ui/badge";
+  import { Separator } from "#lib/components/ui/separator";
+  import { Skeleton } from "#lib/components/ui/skeleton";
+  import * as Select from "#lib/components/ui/select";
+  import { i18n } from "#lib/i18n.svelte";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
@@ -32,8 +32,8 @@
     type BskyPost,
     type PublicationRecord,
     type SubscriptionRecord
-  } from "$lib/api";
-  import type { DocumentRecord } from "$lib/types";
+  } from "#lib/api";
+  import type { DocumentRecord } from "#lib/types";
 
   const PAGE_SIZE = 20;
   const did = $derived(decodeURIComponent(page.params.did ?? ""));

@@ -4,7 +4,7 @@
   import { EditorView, placeholder as cmPlaceholder } from "@codemirror/view";
   import { basicSetup } from "codemirror";
   import { markdown } from "@codemirror/lang-markdown";
-  import { i18n } from "$lib/i18n.svelte";
+  import { i18n } from "#lib/i18n.svelte";
 
   let {
     value = $bindable(""),

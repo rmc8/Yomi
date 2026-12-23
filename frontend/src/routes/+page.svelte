@@ -5,18 +5,18 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import DOMPurify from "dompurify";
-  import { cn } from "$lib/utils";
-  import { Button } from "$lib/components/ui/button";
-  import { Input } from "$lib/components/ui/input";
-  import { Badge } from "$lib/components/ui/badge";
-  import { Separator } from "$lib/components/ui/separator";
-  import { Skeleton } from "$lib/components/ui/skeleton";
-  import * as Alert from "$lib/components/ui/alert";
-  import * as AlertDialog from "$lib/components/ui/alert-dialog";
-  import * as Dialog from "$lib/components/ui/dialog";
-  import * as Empty from "$lib/components/ui/empty";
-  import * as Select from "$lib/components/ui/select";
-  import * as Tabs from "$lib/components/ui/tabs";
+  import { cn } from "#lib/utils";
+  import { Button } from "#lib/components/ui/button";
+  import { Input } from "#lib/components/ui/input";
+  import { Badge } from "#lib/components/ui/badge";
+  import { Separator } from "#lib/components/ui/separator";
+  import { Skeleton } from "#lib/components/ui/skeleton";
+  import * as Alert from "#lib/components/ui/alert";
+  import * as AlertDialog from "#lib/components/ui/alert-dialog";
+  import * as Dialog from "#lib/components/ui/dialog";
+  import * as Empty from "#lib/components/ui/empty";
+  import * as Select from "#lib/components/ui/select";
+  import * as Tabs from "#lib/components/ui/tabs";
   import SearchIcon from "@lucide/svelte/icons/search";
   import BookmarkIcon from "@lucide/svelte/icons/bookmark";
   import CheckIcon from "@lucide/svelte/icons/check";
@@ -30,10 +30,10 @@
   import PenLineIcon from "@lucide/svelte/icons/pen-line";
   import PrinterIcon from "@lucide/svelte/icons/printer";
   import SettingsIcon from "@lucide/svelte/icons/settings";
-  import { i18n, LOCALE_OPTIONS, type Locale } from "$lib/i18n.svelte";
-  import { hasSensitiveLabel, parseLabels } from "$lib/labels";
-  import { highlightPlain, renderMarkdown, withHeadingIds, type TocEntry } from "$lib/markdown";
-  import { backgroundStore } from "$lib/background.svelte";
+  import { i18n, LOCALE_OPTIONS, type Locale } from "#lib/i18n.svelte";
+  import { hasSensitiveLabel, parseLabels } from "#lib/labels";
+  import { highlightPlain, renderMarkdown, withHeadingIds, type TocEntry } from "#lib/markdown";
+  import { backgroundStore } from "#lib/background.svelte";
   import {
     ACCENT_OPTIONS,
     FONT_OPTIONS,
@@ -43,7 +43,7 @@
     type LabelMode,
     type ReadingFont,
     type ThemeMode
-  } from "$lib/theme.svelte";
+  } from "#lib/theme.svelte";
   import {
     cacheImage,
     cleanupRemoteImages,
@@ -74,14 +74,14 @@
     syncReadingState,
     syncActor,
     syncSubscriptions
-  } from "$lib/api";
+  } from "#lib/api";
   import type {
     AccountSummary,
     ActorSearchResult,
     DocumentFilter,
     DocumentRecord,
     MutedActor
-  } from "$lib/types";
+  } from "#lib/types";
 
   const SUPPORTED_LANGS = new Set(["ja", "en", "ko", "es", "pt", "fr", "de"]);
   const DISCOVER_CATEGORIES = [

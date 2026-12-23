@@ -1,4 +1,4 @@
-import { browser } from "$app/environment";
+import { browser } from "$app/env";
 import { EXTRA_MESSAGES } from "./i18n-extra";
 import { setBackendLocale } from "./api";
 

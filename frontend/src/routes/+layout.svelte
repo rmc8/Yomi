@@ -3,10 +3,10 @@
   import "@fontsource/noto-sans/400.css";
   import "@fontsource/noto-sans/700.css";
   import "../app.css";
-  import { themeStore } from "$lib/theme.svelte";
-  import { i18n } from "$lib/i18n.svelte";
-  import { setBackendLocale } from "$lib/api";
-  import { startBackgroundLoop } from "$lib/background.svelte";
+  import { themeStore } from "#lib/theme.svelte";
+  import { i18n } from "#lib/i18n.svelte";
+  import { setBackendLocale } from "#lib/api";
+  import { startBackgroundLoop } from "#lib/background.svelte";
 
   let { children } = $props();
   let stopBackground: (() => void) | null = null;

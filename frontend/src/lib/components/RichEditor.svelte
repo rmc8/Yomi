@@ -7,9 +7,9 @@
   import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
   import { TaskItem, TaskList } from "@tiptap/extension-list";
   import { Markdown } from "tiptap-markdown";
-  import { cn } from "$lib/utils";
-  import { i18n } from "$lib/i18n.svelte";
-  import { Button } from "$lib/components/ui/button";
+  import { cn } from "#lib/utils";
+  import { i18n } from "#lib/i18n.svelte";
+  import { Button } from "#lib/components/ui/button";
   import Heading1Icon from "@lucide/svelte/icons/heading-1";
   import Heading2Icon from "@lucide/svelte/icons/heading-2";
   import Heading3Icon from "@lucide/svelte/icons/heading-3";
