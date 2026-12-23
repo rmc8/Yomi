@@ -692,26 +692,9 @@
       </Tabs.Root>
 
       <div class="flex items-center gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={fetchingDiscover}
-          onclick={() => void handleFetchDiscover()}
-        >
-          <CompassIcon data-icon="inline-start" />
-          {fetchingDiscover ? "取得中..." : "新着を取得"}
-        </Button>
         <Button variant="outline" size="sm" href="/write">
           <PenLineIcon data-icon="inline-start" />
           書く
-        </Button>
-        <Button variant="outline" size="sm" onclick={() => (syncDialogOpen = true)}>
-          <SearchIcon data-icon="inline-start" />
-          著者を追加
-        </Button>
-        <Button variant="outline" size="sm" onclick={handleRandom}>
-          <ShuffleIcon data-icon="inline-start" />
-          ランダムに1本
         </Button>
         <Button
           variant={activeAccount ? "secondary" : "default"}
@@ -745,6 +728,23 @@
           </div>
 
           <div class="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={fetchingDiscover}
+              onclick={() => void handleFetchDiscover()}
+            >
+              <CompassIcon data-icon="inline-start" />
+              {fetchingDiscover ? "取得中..." : "新着"}
+            </Button>
+            <Button variant="ghost" size="sm" onclick={() => (syncDialogOpen = true)}>
+              <SearchIcon data-icon="inline-start" />
+              著者追加
+            </Button>
+            <Button variant="ghost" size="sm" onclick={handleRandom}>
+              <ShuffleIcon data-icon="inline-start" />
+              ランダム
+            </Button>
             <Select.Root
               type="single"
               bind:value={langFilter}
