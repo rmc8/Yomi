@@ -450,8 +450,8 @@
 
     <div class="h-0.5 w-full bg-border/40" aria-hidden="true">
       <div
-        class="h-full bg-primary transition-[width] duration-150"
-        style="width: {Math.round(scrollProgress * 100)}%"
+        class="h-full w-full origin-left bg-primary transition-transform duration-150"
+        style="transform: scaleX({scrollProgress})"
       ></div>
     </div>
 
@@ -686,12 +686,12 @@
         </div>
 
         {#if activeTab === "discover"}
-          <div class="flex flex-wrap gap-1.5">
+          <div class="flex flex-nowrap gap-1.5 overflow-x-auto pb-1">
             {#each DISCOVER_CATEGORIES as cat (cat)}
               <Button
                 variant={searchQuery === cat ? "default" : "outline"}
                 size="sm"
-                class="h-7 px-2.5 text-xs"
+                class="h-7 shrink-0 px-2.5 text-xs"
                 onclick={() => {
                   searchQuery = cat;
                   void refreshList();
