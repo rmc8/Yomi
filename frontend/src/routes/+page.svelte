@@ -608,7 +608,7 @@
             {/if}
           </div>
 
-          <h1 class="text-4xl font-bold leading-tight tracking-tight">
+          <h1 class="text-5xl font-bold leading-tight tracking-tight">
             {selectedDoc.title}
           </h1>
 
