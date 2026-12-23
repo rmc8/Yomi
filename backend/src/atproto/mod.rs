@@ -126,6 +126,45 @@ struct RecordEnvelope {
     value: serde_json::Value,
 }
 
+fn urlencode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// Fetches a single record from a PDS given an `at://did/collection/rkey` URI, resolving the
+/// PDS endpoint from the DID document.
+async fn fetch_record_by_at_uri(
+    client: &reqwest::Client,
+    uri: &str,
+) -> Option<serde_json::Value> {
+    let mut parts = uri.strip_prefix("at://")?.splitn(3, '/');
+    let did = parts.next()?;
+    let collection = parts.next()?;
+    let rkey = parts.next()?;
+    let actor = resolve_actor(client, did).await.ok()?;
+    let url = format!(
+        "{}/xrpc/com.atproto.repo.getRecord?repo={}&collection={}&rkey={}",
+        actor.pds_url.trim_end_matches('/'),
+        urlencode(did),
+        urlencode(collection),
+        urlencode(rkey),
+    );
+    let response = client.get(url).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let value: serde_json::Value = response.json().await.ok()?;
+    value.get("value").cloned()
+}
+
 /// A remote `app.yomi.image` companion record (retention marker for an inline article image).
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct RemoteImageRecord {
@@ -934,8 +973,26 @@ pub async fn list_documents(
                 .map(str::to_string)
         });
         let content_json = content_val.map(std::string::ToString::to_string);
-        let extracted_html = content_val
+        let mut extracted_html = content_val
             .and_then(|c| crate::richcontent::render_standard_content(c, &actor.pds_url, &actor.did));
+        // GreenGale documents keep their body in a separate `app.greengale.document` record
+        // referenced through `content.uri` (a `#contentRef`).
+        if extracted_html.is_none() {
+            if let Some(uri) = content_val
+                .filter(|c| {
+                    c.get("$type").and_then(serde_json::Value::as_str)
+                        == Some("app.greengale.document#contentRef")
+                })
+                .and_then(|c| c.get("uri"))
+                .and_then(serde_json::Value::as_str)
+            {
+                if let Some(record) = fetch_record_by_at_uri(client, uri).await {
+                    if let Some(markdown) = record.get("content").and_then(serde_json::Value::as_str) {
+                        extracted_html = Some(crate::richcontent::render_markdown_text(markdown));
+                    }
+                }
+            }
+        }
         let tags_json = env.value.get("tags").map(std::string::ToString::to_string);
         let labels_json = env.value.get("labels").map(std::string::ToString::to_string);
 
@@ -1177,3 +1234,4 @@ pub async fn get_author_posts(
         })
         .collect())
 }
+

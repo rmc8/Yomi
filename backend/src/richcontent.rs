@@ -21,6 +21,9 @@ pub fn render_standard_content(
         "pub.leaflet.content" => render_leaflet(content, pds_url, did),
         "blog.pckt.content" => render_pckt(content, pds_url, did),
         "app.offprint.content" => render_offprint(content, pds_url, did),
+        "is.logue.content" => render_logue(content, pds_url, did),
+        "blog.skypress.content.gutenberg" => render_skypress(content),
+        "pub.lemma.blog.entry" => render_lemma(content),
         _ => return None,
     };
     Some(sanitize(&raw))
@@ -669,6 +672,465 @@ fn render_offprint_block(block: &Value, pds_url: &str, did: &str) -> String {
     }
 }
 
+// ── Logue (`is.logue.content`) ───────────────────────────────────────────────
+
+fn render_logue(content: &Value, pds_url: &str, did: &str) -> String {
+    let mut html = String::new();
+    if let Some(items) = content.get("items").and_then(Value::as_array) {
+        for item in items {
+            html.push_str(&render_logue_block(item, pds_url, did));
+        }
+    }
+    html
+}
+
+fn render_logue_block(block: &Value, pds_url: &str, did: &str) -> String {
+    let kind = block.get("$type").and_then(Value::as_str).unwrap_or("");
+    let short = kind.rsplit('.').next().unwrap_or(kind);
+    match short {
+        "text" => {
+            let text = block.get("plaintext").and_then(Value::as_str).unwrap_or("");
+            format!("<p>{}</p>", render_faceted(text, block.get("facets")))
+        }
+        "heading" => {
+            let level = block
+                .get("level")
+                .and_then(Value::as_u64)
+                .unwrap_or(2)
+                .clamp(1, 6);
+            let text = block.get("plaintext").and_then(Value::as_str).unwrap_or("");
+            format!("<h{level}>{}</h{level}>", render_faceted(text, block.get("facets")))
+        }
+        "blockquote" => {
+            let text = block.get("plaintext").and_then(Value::as_str).unwrap_or("");
+            format!("<blockquote><p>{}</p></blockquote>", render_faceted(text, block.get("facets")))
+        }
+        "horizontalRule" => "<hr>".to_string(),
+        "code" => {
+            let text = block.get("plaintext").and_then(Value::as_str).unwrap_or("");
+            let lang = block.get("language").and_then(Value::as_str).unwrap_or("");
+            let class = if lang.is_empty() {
+                String::new()
+            } else {
+                format!(" class=\"language-{}\"", escape(lang))
+            };
+            format!("<pre><code{class}>{}</code></pre>", escape(text))
+        }
+        "image" => {
+            let Some(blob) = block.get("image") else {
+                return String::new();
+            };
+            let Some(url) = blob_url(blob, pds_url, did) else {
+                return String::new();
+            };
+            let alt = block.get("alt").and_then(Value::as_str).unwrap_or("");
+            let (w, h) = dims(block.get("aspectRatio"));
+            let dims_attr = match (w, h) {
+                (Some(w), Some(h)) => format!(" width=\"{w}\" height=\"{h}\""),
+                _ => String::new(),
+            };
+            format!(
+                "<figure><img src=\"{}\" alt=\"{}\"{dims_attr} loading=\"lazy\"></figure>",
+                escape(&url),
+                escape(alt)
+            )
+        }
+        "unorderedList" | "orderedList" => {
+            let tag = if short == "orderedList" { "ol" } else { "ul" };
+            let mut out = format!("<{tag}>");
+            if let Some(children) = block.get("content").and_then(Value::as_array) {
+                for item in children {
+                    let item_kind = item.get("$type").and_then(Value::as_str).unwrap_or("");
+                    if item_kind.ends_with("listItem") {
+                        let mut inner = String::new();
+                        if let Some(items) = item.get("content").and_then(Value::as_array) {
+                            for c in items {
+                                inner.push_str(&render_logue_block(c, pds_url, did));
+                            }
+                        }
+                        out.push_str(&format!("<li>{inner}</li>"));
+                    }
+                }
+            }
+            out.push_str(&format!("</{tag}>"));
+            out
+        }
+        _ => String::new(),
+    }
+}
+
+// ── SkyPress (`blog.skypress.content.gutenberg`) ─────────────────────────────
+
+fn render_skypress(content: &Value) -> String {
+    let mut html = String::new();
+    if let Some(blocks) = content.get("blocks").and_then(Value::as_array) {
+        for block in blocks {
+            html.push_str(&render_skypress_block(block));
+        }
+    }
+    html
+}
+
+fn skypress_inner(block: &Value) -> String {
+    let mut out = String::new();
+    if let Some(inner) = block.get("innerBlocks").and_then(Value::as_array) {
+        for child in inner {
+            out.push_str(&render_skypress_block(child));
+        }
+    }
+    out
+}
+
+fn render_skypress_block(block: &Value) -> String {
+    let name = block.get("name").and_then(Value::as_str).unwrap_or("");
+    let attrs = block.get("attributes").cloned().unwrap_or(Value::Null);
+    match name {
+        "core/paragraph" => {
+            let content = attrs.get("content").and_then(Value::as_str).unwrap_or("");
+            if content.trim().is_empty() {
+                String::new()
+            } else {
+                format!("<p>{content}</p>")
+            }
+        }
+        "core/heading" => {
+            let level = attrs
+                .get("level")
+                .and_then(Value::as_u64)
+                .unwrap_or(2)
+                .clamp(1, 6);
+            let content = attrs.get("content").and_then(Value::as_str).unwrap_or("");
+            format!("<h{level}>{content}</h{level}>")
+        }
+        "core/list" => {
+            let ordered = attrs.get("ordered").and_then(Value::as_bool).unwrap_or(false);
+            let tag = if ordered { "ol" } else { "ul" };
+            format!("<{tag}>{}</{tag}>", skypress_inner(block))
+        }
+        "core/list-item" => {
+            let content = attrs.get("content").and_then(Value::as_str).unwrap_or("");
+            format!("<li>{content}{}</li>", skypress_inner(block))
+        }
+        "core/quote" | "core/pullquote" => {
+            let value = attrs.get("value").and_then(Value::as_str).unwrap_or("");
+            let citation = attrs.get("citation").and_then(Value::as_str).unwrap_or("");
+            let mut inner = if value.trim().is_empty() {
+                String::new()
+            } else {
+                format!("<p>{value}</p>")
+            };
+            inner.push_str(&skypress_inner(block));
+            if citation.is_empty() {
+                format!("<blockquote>{inner}</blockquote>")
+            } else {
+                format!("<blockquote>{inner}<footer>— {}</footer></blockquote>", escape(citation))
+            }
+        }
+        "core/code" | "core/preformatted" => {
+            let content = attrs.get("content").and_then(Value::as_str).unwrap_or("");
+            let text = content.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n");
+            let lang = attrs.get("language").and_then(Value::as_str).unwrap_or("");
+            let class = if lang.is_empty() {
+                String::new()
+            } else {
+                format!(" class=\"language-{}\"", escape(lang))
+            };
+            format!("<pre><code{class}>{}</code></pre>", escape(&text))
+        }
+        "core/separator" => "<hr>".to_string(),
+        "core/image" => {
+            let url = attrs.get("url").and_then(Value::as_str).unwrap_or("");
+            if url.is_empty() {
+                return String::new();
+            }
+            let alt = attrs.get("alt").and_then(Value::as_str).unwrap_or("");
+            let caption = attrs.get("caption").and_then(Value::as_str).unwrap_or("");
+            let mut figure = format!(
+                "<figure><img src=\"{}\" alt=\"{}\" loading=\"lazy\">",
+                escape(url),
+                escape(alt)
+            );
+            if !caption.is_empty() {
+                figure.push_str(&format!("<figcaption>{caption}</figcaption>"));
+            }
+            figure.push_str("</figure>");
+            figure
+        }
+        "core/embed" => {
+            let url = attrs.get("url").and_then(Value::as_str).unwrap_or("");
+            if url.is_empty() {
+                return String::new();
+            }
+            let caption = attrs.get("caption").and_then(Value::as_str).unwrap_or("");
+            let mut out = format!(
+                "<p><a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">{}</a></p>",
+                escape(url),
+                escape(url)
+            );
+            if !caption.is_empty() {
+                out.push_str(&format!("<p><small>{caption}</small></p>"));
+            }
+            out
+        }
+        "core/gallery" => {
+            if let Some(images) = attrs.get("images").and_then(Value::as_array) {
+                let mut out = String::from("<figure>");
+                for img in images {
+                    let url = img.get("url").and_then(Value::as_str).unwrap_or("");
+                    let alt = img.get("alt").and_then(Value::as_str).unwrap_or("");
+                    if !url.is_empty() {
+                        out.push_str(&format!(
+                            "<img src=\"{}\" alt=\"{}\" loading=\"lazy\">",
+                            escape(url),
+                            escape(alt)
+                        ));
+                    }
+                }
+                out.push_str("</figure>");
+                return out;
+            }
+            skypress_inner(block)
+        }
+        _ => skypress_inner(block),
+    }
+}
+
+// ── Lemma (`pub.lemma.blog.entry`) ───────────────────────────────────────────
+
+fn render_lemma(content: &Value) -> String {
+    let text = content.get("content").and_then(Value::as_str).unwrap_or("");
+    if text.trim().is_empty() {
+        return String::new();
+    }
+    minimal_markdown_html(text)
+}
+
+/// Public entry for content stored as plain Markdown (Lemma, GreenGale). Returns sanitized HTML.
+#[must_use]
+pub fn render_markdown_text(markdown: &str) -> String {
+    let raw = minimal_markdown_html(markdown);
+    sanitize(&raw)
+}
+
+/// Small Markdown→HTML converter for content fields stored as Markdown (Lemma posts).
+/// Covers headings, paragraphs, fenced code, blockquotes, ordered/unordered lists, horizontal
+/// rules, and inline bold/italic/code/link/strikethrough.
+fn minimal_markdown_html(source: &str) -> String {
+    let mut html = String::new();
+    let mut lines = source.lines().peekable();
+    let mut paragraph: Vec<String> = Vec::new();
+    let flush = |paragraph: &mut Vec<String>, html: &mut String| {
+        if !paragraph.is_empty() {
+            html.push_str(&format!("<p>{}</p>", inline_markdown(&paragraph.join(" "))));
+            paragraph.clear();
+        }
+    };
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            flush(&mut paragraph, &mut html);
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("```") {
+            flush(&mut paragraph, &mut html);
+            let lang = rest.trim();
+            let class = if lang.is_empty() {
+                String::new()
+            } else {
+                format!(" class=\"language-{}\"", escape(lang))
+            };
+            let mut code = String::new();
+            for code_line in lines.by_ref() {
+                if code_line.trim().starts_with("```") {
+                    break;
+                }
+                code.push_str(code_line);
+                code.push('\n');
+            }
+            html.push_str(&format!("<pre><code{class}>{}</code></pre>", escape(&code)));
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("### ") {
+            flush(&mut paragraph, &mut html);
+            html.push_str(&format!("<h3>{}</h3>", inline_markdown(rest)));
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("## ") {
+            flush(&mut paragraph, &mut html);
+            html.push_str(&format!("<h2>{}</h2>", inline_markdown(rest)));
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("# ") {
+            flush(&mut paragraph, &mut html);
+            html.push_str(&format!("<h1>{}</h1>", inline_markdown(rest)));
+            continue;
+        }
+        if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+            flush(&mut paragraph, &mut html);
+            html.push_str("<hr>");
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("> ") {
+            flush(&mut paragraph, &mut html);
+            html.push_str(&format!("<blockquote><p>{}</p></blockquote>", inline_markdown(rest)));
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+            flush(&mut paragraph, &mut html);
+            html.push_str("<ul>");
+            html.push_str(&format!("<li>{}</li>", inline_markdown(rest)));
+            while let Some(next) = lines.peek() {
+                let next_trimmed = next.trim();
+                if let Some(item) = next_trimmed.strip_prefix("- ").or_else(|| next_trimmed.strip_prefix("* ")) {
+                    html.push_str(&format!("<li>{}</li>", inline_markdown(item)));
+                    lines.next();
+                } else {
+                    break;
+                }
+            }
+            html.push_str("</ul>");
+            continue;
+        }
+        // Ordered list item
+        if let Some((marker, rest)) = trimmed.split_once(". ") {
+            if marker.chars().all(|c| c.is_ascii_digit()) && !marker.is_empty() {
+                flush(&mut paragraph, &mut html);
+                html.push_str("<ol>");
+                html.push_str(&format!("<li>{}</li>", inline_markdown(rest)));
+                while let Some(next) = lines.peek() {
+                    let next_trimmed = next.trim();
+                    if let Some((m, r)) = next_trimmed.split_once(". ") {
+                        if m.chars().all(|c| c.is_ascii_digit()) && !m.is_empty() {
+                            html.push_str(&format!("<li>{}</li>", inline_markdown(r)));
+                            lines.next();
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                html.push_str("</ol>");
+                continue;
+            }
+        }
+        paragraph.push(trimmed.to_string());
+    }
+    flush(&mut paragraph, &mut html);
+    html
+}
+
+fn inline_markdown(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '`' => {
+                let mut code = String::new();
+                while let Some(&n) = chars.peek() {
+                    if n == '`' {
+                        chars.next();
+                        break;
+                    }
+                    code.push(n);
+                    chars.next();
+                }
+                out.push_str(&format!("<code>{}</code>", escape(&code)));
+            }
+            '[' => {
+                // [text](url)
+                let mut label = String::new();
+                let mut closed = false;
+                while let Some(n) = chars.next() {
+                    if n == ']' {
+                        closed = true;
+                        break;
+                    }
+                    label.push(n);
+                }
+                if closed && chars.peek() == Some(&'(') {
+                    chars.next();
+                    let mut url = String::new();
+                    while let Some(n) = chars.next() {
+                        if n == ')' {
+                            break;
+                        }
+                        url.push(n);
+                    }
+                    out.push_str(&format!(
+                        "<a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">{}</a>",
+                        escape(&url),
+                        inline_markdown(&label)
+                    ));
+                } else {
+                    out.push('[');
+                    out.push_str(&escape(&label));
+                }
+            }
+            '*' | '_' => {
+                let marker = c;
+                let double = chars.peek() == Some(&marker);
+                if double {
+                    chars.next();
+                    let mut inner = String::new();
+                    let mut found = false;
+                    while let Some(n) = chars.next() {
+                        if n == marker && chars.peek() == Some(&marker) {
+                            chars.next();
+                            found = true;
+                            break;
+                        }
+                        inner.push(n);
+                    }
+                    if found {
+                        out.push_str(&format!("<strong>{}</strong>", escape(&inner)));
+                    } else {
+                        out.push_str(&escape(&format!("{marker}{marker}{inner}")));
+                    }
+                } else {
+                    let mut inner = String::new();
+                    let mut found = false;
+                    while let Some(n) = chars.next() {
+                        if n == marker {
+                            found = true;
+                            break;
+                        }
+                        inner.push(n);
+                    }
+                    if found && !inner.is_empty() {
+                        out.push_str(&format!("<em>{}</em>", escape(&inner)));
+                    } else {
+                        out.push(marker);
+                        out.push_str(&escape(&inner));
+                    }
+                }
+            }
+            '~' if chars.peek() == Some(&'~') => {
+                chars.next();
+                let mut inner = String::new();
+                let mut found = false;
+                while let Some(n) = chars.next() {
+                    if n == '~' && chars.peek() == Some(&'~') {
+                        chars.next();
+                        found = true;
+                        break;
+                    }
+                    inner.push(n);
+                }
+                if found {
+                    out.push_str(&format!("<del>{}</del>", escape(&inner)));
+                } else {
+                    out.push_str("~~");
+                    out.push_str(&escape(&inner));
+                }
+            }
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '&' => out.push_str("&amp;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -725,4 +1187,63 @@ mod tests {
         let content = json!({"$type": "at.markpub.markdown"});
         assert!(render_standard_content(&content, "u", "d").is_none());
     }
+
+    #[test]
+    fn renders_logue_content_with_lists_and_image() {
+        let content = json!({
+            "$type": "is.logue.content",
+            "items": [
+                {"$type": "is.logue.block.image", "image": {"ref": {"$link": "bafkrei"}, "size": 1, "mimeType": "image/jpeg"}, "aspectRatio": {"width": 10, "height": 5}},
+                {"$type": "is.logue.block.text", "plaintext": "Hello", "facets": [{"index": {"byteStart": 0, "byteEnd": 5}, "features": [{"$type": "is.logue.richtext.facet#bold"}]}]},
+                {"$type": "is.logue.block.unorderedList", "content": [{"$type": "is.logue.block.listItem", "content": [{"$type": "is.logue.block.text", "plaintext": "Item"}]}]}
+            ]
+        });
+        let html = render_standard_content(&content, "https://pds.example", "did:plc:x").unwrap();
+        assert!(html.contains("<strong>Hello</strong>"));
+        assert!(html.contains("<ul><li><p>Item</p></li></ul>"));
+        assert!(html.contains("com.atproto.sync.getBlob?did=did:plc:x&amp;cid=bafkrei"));
+    }
+
+    #[test]
+    fn renders_skypress_gutenberg_blocks() {
+        let content = json!({
+            "$type": "blog.skypress.content.gutenberg",
+            "blocks": [
+                {"name": "core/heading", "attributes": {"level": 2, "content": "Heading"}},
+                {"name": "core/paragraph", "attributes": {"content": "<strong>Bold</strong>"}},
+                {"name": "core/list", "attributes": {"ordered": true}, "innerBlocks": [
+                    {"name": "core/list-item", "attributes": {"content": "One"}}
+                ]},
+                {"name": "core/quote", "attributes": {"citation": "Author"}, "innerBlocks": [
+                    {"name": "core/paragraph", "attributes": {"content": "Quoted"}}
+                ]},
+                {"name": "core/code", "attributes": {"content": "line1<br>line2"}},
+                {"name": "core/image", "attributes": {"url": "https://img.example/a.png", "alt": "A", "caption": "Cap"}},
+                {"name": "core/separator"}
+            ]
+        });
+        let html = render_standard_content(&content, "u", "d").unwrap();
+        assert!(html.contains("<h2>Heading</h2>"));
+        assert!(html.contains("<strong>Bold</strong>"));
+        assert!(html.contains("<ol><li>One</li></ol>"));
+        assert!(html.contains("<blockquote><p>Quoted</p><footer>— Author</footer></blockquote>"));
+        assert!(html.contains("<pre><code>line1\nline2</code></pre>"));
+        assert!(html.contains("<figcaption>Cap</figcaption>"));
+        assert!(html.contains("<hr>"));
+    }
+
+    #[test]
+    fn renders_lemma_markdown() {
+        let content = json!({
+            "$type": "pub.lemma.blog.entry",
+            "content": "# Title\n\nSome **bold** and [a link](https://example.com).\n\n- one\n- two\n\n```rust\nfn main() {}\n```"
+        });
+        let html = render_standard_content(&content, "u", "d").unwrap();
+        assert!(html.contains("<h1>Title</h1>"));
+        assert!(html.contains("<strong>bold</strong>") || html.contains("<em>bold</em>"));
+        assert!(html.contains("<a href=\"https://example.com\""));
+        assert!(html.contains("<ul><li>one</li><li>two</li></ul>"));
+        assert!(html.contains("<code class=\"language-rust\">"));
+    }
 }
+
