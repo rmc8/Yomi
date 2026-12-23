@@ -324,24 +324,22 @@
       {/if}
 
       {#if subscriptions.length > 0}
-        <section class="flex flex-col gap-3">
+        <section class="flex flex-wrap items-center justify-between gap-3">
           <h2 class="text-sm font-medium text-muted-foreground">
             {i18n.t("author.subscribedCount", { count: subscriptions.length })}
           </h2>
-          <div class="flex flex-wrap gap-2">
-            {#each subscriptions as sub (sub.uri)}
-              <a
-                href="/author/{encodeURIComponent(sub.publication_did)}"
-                class="rounded-md border border-border bg-card px-2.5 py-1 font-mono text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                {sub.publication_did.slice(0, 18)}…{sub.publication_did.slice(-6)}
-              </a>
-            {/each}
-          </div>
+          <Button variant="outline" size="sm" href="/subscriptions/{encodeURIComponent(did)}">
+            {i18n.t("subscriptions.open")}
+          </Button>
         </section>
       {/if}
 
+      <Separator />
+
+      <AuthorArticles {documents} {loading} />
+
       {#if posts.length > 0}
+        <Separator />
         <section class="flex flex-col gap-3">
           <h2 class="text-sm font-medium text-muted-foreground">{i18n.t("author.posts")}</h2>
           <ul class="flex flex-col gap-2">
@@ -369,10 +367,6 @@
           </ul>
         </section>
       {/if}
-
-      <Separator />
-
-      <AuthorArticles {documents} {loading} />
     </div>
   </main>
 </div>

@@ -336,6 +336,10 @@ export function getActorProfile(actor: string): Promise<ActorProfile> {
   return invoke<ActorProfile>("actors_get_profile", { actor });
 }
 
+export function getActorProfiles(actors: string[]): Promise<ActorProfile[]> {
+  return invoke<ActorProfile[]>("actors_get_profiles", { actors });
+}
+
 export interface BskyPost {
   uri: string;
   cid: string;
