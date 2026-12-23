@@ -1,4 +1,4 @@
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::db::{Database, DocumentFilter, DocumentRecord};
 use crate::error::AppError;
@@ -201,13 +201,19 @@ pub async fn discover_search(
 /// Returns [`AppError`] if authentication or database write fails.
 #[tauri::command]
 pub async fn auth_login_app_password(
+    app: tauri::AppHandle,
     db: State<'_, Database>,
     http: State<'_, reqwest::Client>,
     handle: String,
     password: String,
 ) -> Result<crate::auth::AccountSummary, AppError> {
     let session = crate::auth::login_with_app_password(&http, &handle, &password).await?;
-    crate::auth::session_store::save_session(&session)?;
+    let fallback_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| AppError::Io(err.to_string()))?
+        .join("sessions");
+    crate::auth::session_store::save_session(&session, &fallback_dir)?;
     db.upsert_account(
         &session.did,
         &session.handle,
@@ -241,7 +247,16 @@ pub fn accounts_list(
 ///
 /// Returns [`AppError`] on database failure.
 #[tauri::command]
-pub fn auth_logout(db: State<'_, Database>, did: String) -> Result<(), AppError> {
-    crate::auth::session_store::delete_session(&did)?;
+pub fn auth_logout(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    did: String,
+) -> Result<(), AppError> {
+    let fallback_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| AppError::Io(err.to_string()))?
+        .join("sessions");
+    crate::auth::session_store::delete_session(&did, &fallback_dir)?;
     db.delete_account(&did)
 }
