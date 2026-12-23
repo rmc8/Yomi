@@ -34,6 +34,7 @@
     listAccounts,
     listDocuments,
     loginAppPassword,
+    loginOAuth,
     logoutAccount,
     randomDocument,
     searchActors,
@@ -408,6 +409,20 @@
       accounts = await listAccounts();
     } catch {
       accounts = [];
+    }
+  }
+
+  async function handleOAuthLogin() {
+    loggingIn = true;
+    authStatus = "ブラウザでログインを完了してください...";
+    try {
+      const account = await loginOAuth(loginHandle.trim());
+      authStatus = `@${account.handle} でログインしました`;
+      await refreshAccounts();
+    } catch (err) {
+      authStatus = `OAuth ログインに失敗しました: ${formatError(err)}`;
+    } finally {
+      loggingIn = false;
     }
   }
 
@@ -970,8 +985,16 @@
         <Button type="button" variant="outline" onclick={() => (accountDialogOpen = false)}>
           閉じる
         </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={loggingIn}
+          onclick={() => void handleOAuthLogin()}
+        >
+          ブラウザでログイン (OAuth)
+        </Button>
         <Button type="submit" disabled={loggingIn}>
-          {loggingIn ? "ログイン中..." : "ログイン"}
+          {loggingIn ? "ログイン中..." : "App Password"}
         </Button>
       </Dialog.Footer>
     </form>

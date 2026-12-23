@@ -1,5 +1,8 @@
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::sync::Arc;
 
+use atrium_api::agent::SessionManager;
 use atrium_identity::did::{CommonDidResolver, CommonDidResolverConfig, DEFAULT_PLC_DIRECTORY_URL};
 use atrium_identity::handle::{
     AtprotoHandleResolver, AtprotoHandleResolverConfig, DohDnsTxtResolver, DohDnsTxtResolverConfig,
@@ -7,10 +10,12 @@ use atrium_identity::handle::{
 use atrium_oauth::store::session::MemorySessionStore;
 use atrium_oauth::store::state::MemoryStateStore;
 use atrium_oauth::{
-    AtprotoClientMetadata, AuthMethod, AuthorizeOptions, GrantType, KnownScope, OAuthClient,
-    OAuthClientConfig, OAuthResolverConfig, Scope,
+    AtprotoClientMetadata, AuthMethod, AuthorizeOptions, CallbackOptions, CallbackParams,
+    GrantType, KnownScope, OAuthClient, OAuthClientConfig, OAuthResolverConfig, Scope,
 };
 use atrium_xrpc_client::reqwest::ReqwestClient;
+use tauri::AppHandle;
+use tauri_plugin_opener::OpenerExt;
 
 use crate::error::AppError;
 
@@ -123,6 +128,123 @@ pub async fn start_authorize(handle_or_entryway: &str) -> Result<String, AppErro
         .await
         .map_err(|err| AppError::Network(format!("oauth authorize failed: {err}")))?;
     Ok(url)
+}
+
+/// Result returned when an OAuth 2.1 loopback login completes.
+#[derive(Debug, Clone)]
+pub struct OAuthLoginResult {
+    pub did: String,
+    pub handle: String,
+    pub pds_url: String,
+}
+
+fn parse_callback_query(request_line: &str) -> CallbackParams {
+    let target = request_line.split_whitespace().nth(1).unwrap_or("");
+    let query = target.split_once('?').map_or("", |(_, q)| q);
+    let mut code = None;
+    let mut state = None;
+    let mut iss = None;
+    for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
+        match k.as_ref() {
+            "code" => code = Some(v.into_owned()),
+            "state" => state = Some(v.into_owned()),
+            "iss" => iss = Some(v.into_owned()),
+            _ => {}
+        }
+    }
+    CallbackParams {
+        code: code.unwrap_or_default(),
+        state,
+        iss,
+    }
+}
+
+/// Runs the full OAuth 2.1 loopback flow: opens the system browser, waits for the callback on
+/// `127.0.0.1:<ephemeral>`, and exchanges the authorization code.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if binding, browser launch, callback parsing, or token exchange
+/// fails.
+pub async fn login_with_oauth(
+    app: &AppHandle,
+    handle_or_entryway: &str,
+) -> Result<OAuthLoginResult, AppError> {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|err| AppError::Network(format!("loopback bind failed: {err}")))?;
+    let port = listener
+        .local_addr()
+        .map_err(|err| AppError::Network(format!("loopback addr failed: {err}")))?
+        .port();
+    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+
+    let client = build_oauth_client()?;
+    let target = {
+        let trimmed = handle_or_entryway.trim().trim_start_matches('@');
+        if trimmed.is_empty() {
+            OAUTH_ENTRYWAY
+        } else {
+            trimmed
+        }
+    };
+    let auth_url = client
+        .authorize(
+            target,
+            AuthorizeOptions {
+                redirect_uri: Some(redirect_uri),
+                scopes: scopes(),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|err| AppError::Network(format!("oauth authorize failed: {err}")))?;
+
+    app.opener()
+        .open_url(auth_url.as_str(), None::<&str>)
+        .map_err(|err| AppError::Network(format!("failed to open browser: {err}")))?;
+
+    let params = tokio::task::spawn_blocking(move || -> Result<CallbackParams, AppError> {
+        let (mut stream, _) = listener
+            .accept()
+            .map_err(|err| AppError::Network(format!("loopback accept failed: {err}")))?;
+        let mut buf = [0u8; 4096];
+        let n = stream
+            .read(&mut buf)
+            .map_err(|err| AppError::Network(format!("loopback read failed: {err}")))?;
+        let req = String::from_utf8_lossy(&buf[..n]);
+        let first_line = req.lines().next().unwrap_or("");
+        let parsed = parse_callback_query(first_line);
+
+        let body = "<!doctype html><html lang=\"ja\"><meta charset=\"utf-8\"><title>Yomi</title><body style=\"font-family:system-ui;padding:3rem;text-align:center\"><h2>ログインが完了しました</h2><p>このタブを閉じて Yomi に戻ってください。</p></body></html>";
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(resp.as_bytes());
+        Ok(parsed)
+    })
+    .await
+    .map_err(|err| AppError::Network(format!("loopback join failed: {err}")))??;
+
+    let (session, _) = client
+        .callback(params, CallbackOptions::default())
+        .await
+        .map_err(|err| AppError::Network(format!("oauth callback failed: {err}")))?;
+    let did = session
+        .did()
+        .await
+        .map_or_else(String::new, |d| d.to_string());
+    let handle = if target.starts_with("https://") {
+        did.clone()
+    } else {
+        target.to_string()
+    };
+
+    Ok(OAuthLoginResult {
+        did,
+        handle,
+        pds_url: OAUTH_ENTRYWAY.to_string(),
+    })
 }
 
 #[cfg(test)]

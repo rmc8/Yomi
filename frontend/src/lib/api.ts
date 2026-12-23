@@ -71,6 +71,10 @@ export function loginAppPassword(handle: string, password: string): Promise<Acco
   return invoke<AccountSummary>("auth_login_app_password", { handle, password });
 }
 
+export function loginOAuth(handle: string): Promise<AccountSummary> {
+  return invoke<AccountSummary>("auth_login_oauth", { handle });
+}
+
 export function listAccounts(): Promise<AccountSummary[]> {
   return invoke<AccountSummary[]>("accounts_list");
 }

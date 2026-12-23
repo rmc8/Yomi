@@ -49,6 +49,7 @@ pub fn run() {
             commands::documents_fetch_discover,
             commands::discover_search,
             commands::auth_login_app_password,
+            commands::auth_login_oauth,
             commands::accounts_list,
             commands::accounts_switch,
             commands::auth_logout,

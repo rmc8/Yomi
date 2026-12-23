@@ -229,6 +229,28 @@ pub async fn auth_login_app_password(
     })
 }
 
+/// Logs in using AT Protocol OAuth 2.1 loopback flow (opens the system browser).
+///
+/// # Errors
+///
+/// Returns [`AppError`] if authorization, browser launch, callback, or database write fails.
+#[tauri::command]
+pub async fn auth_login_oauth(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    handle: String,
+) -> Result<crate::auth::AccountSummary, AppError> {
+    let result = crate::auth::oauth::login_with_oauth(&app, &handle).await?;
+    db.upsert_account(&result.did, &result.handle, &result.pds_url, "oauth")?;
+    Ok(crate::auth::AccountSummary {
+        did: result.did,
+        handle: result.handle,
+        pds_url: result.pds_url,
+        auth_type: "oauth".to_string(),
+        is_active: true,
+    })
+}
+
 /// Lists saved AT Protocol accounts.
 ///
 /// # Errors
