@@ -89,15 +89,43 @@
 .prose-yomi h1,
 .prose-yomi h2,
 .prose-yomi h3,
-.prose-yomi h4 {
-  font-weight: 500;
-  line-height: 1.4;
-  margin-top: 1.8em;
-  margin-bottom: 0.6em;
+.prose-yomi h4,
+.prose-yomi h5,
+.prose-yomi h6 {
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  color: var(--foreground);
+  margin-top: 2em;
+  margin-bottom: 0.65em;
 }
-.prose-yomi h1 { font-size: 1.65rem; }
-.prose-yomi h2 { font-size: 1.35rem; }
-.prose-yomi h3 { font-size: 1.15rem; }
+.prose-yomi h1 {
+  font-size: 1.9em;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  margin-top: 1.6em;
+}
+.prose-yomi h2 {
+  font-size: 1.45em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+}
+.prose-yomi h3 {
+  font-size: 1.2em;
+}
+.prose-yomi h4 {
+  font-size: 1.05em;
+}
+.prose-yomi h5 {
+  font-size: 0.95em;
+  color: var(--foreground);
+}
+.prose-yomi h6 {
+  font-size: 0.85em;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--muted-foreground);
+}
 .prose-yomi p { margin-bottom: 1.1em; }
 .prose-yomi ul,
 .prose-yomi ol {
