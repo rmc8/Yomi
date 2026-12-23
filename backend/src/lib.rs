@@ -14,6 +14,7 @@ pub mod i18n;
 pub mod lang;
 pub mod mochott;
 pub mod reader;
+pub mod richcontent;
 pub mod transfer;
 
 use tauri::Manager;

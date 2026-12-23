@@ -934,6 +934,8 @@ pub async fn list_documents(
                 .map(str::to_string)
         });
         let content_json = content_val.map(std::string::ToString::to_string);
+        let extracted_html = content_val
+            .and_then(|c| crate::richcontent::render_standard_content(c, &actor.pds_url, &actor.did));
         let tags_json = env.value.get("tags").map(std::string::ToString::to_string);
         let labels_json = env.value.get("labels").map(std::string::ToString::to_string);
 
@@ -987,7 +989,7 @@ pub async fn list_documents(
             description,
             content_type,
             content_json,
-            extracted_html: None,
+            extracted_html,
             text_content,
             published_at: published_at.to_string(),
             lang,

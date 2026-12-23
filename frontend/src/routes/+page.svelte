@@ -743,6 +743,13 @@
   function hasMarkdownBody(doc: DocumentRecord): boolean {
     if (!doc.text_content) return false;
     if (!doc.extracted_html) return true;
+    if (
+      doc.content_type &&
+      doc.content_type !== "at.markpub.markdown" &&
+      doc.content_type !== "site.standard.document"
+    ) {
+      return false;
+    }
     return /(^|\n)(#{1,6}\s|```)/.test(doc.text_content);
   }
 
