@@ -554,7 +554,11 @@
           class="size-8 p-0"
           aria-label="印刷 / PDF"
           title="印刷 / PDF"
-          onclick={() => window.print()}
+          onclick={() => {
+            import("@tauri-apps/api/core")
+              .then(({ invoke }) => invoke("app_print"))
+              .catch(() => window.print());
+          }}
         >
           <PrinterIcon class="size-4" />
         </Button>

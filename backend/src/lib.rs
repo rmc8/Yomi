@@ -63,6 +63,7 @@ pub fn run() {
             commands::publications_subscribe,
             commands::subscriptions_list,
             commands::actors_get_profile,
+            commands::app_print,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

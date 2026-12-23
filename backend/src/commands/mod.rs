@@ -434,6 +434,16 @@ pub async fn actors_get_profile(
     crate::atproto::get_actor_profile(&http, &actor).await
 }
 
+/// Opens the native system print dialog for the current webview window.
+///
+/// # Errors
+///
+/// Returns [`AppError::Io`] if triggering print fails.
+#[tauri::command]
+pub fn app_print(window: tauri::WebviewWindow) -> Result<(), AppError> {
+    window.print().map_err(|err| AppError::Io(err.to_string()))
+}
+
 /// Deletes a `site.standard.document` record from the active account's PDS.
 ///
 /// # Errors
