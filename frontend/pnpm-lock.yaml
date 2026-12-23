@@ -24,8 +24,8 @@ importers:
         specifier: ^5.3.2
         version: 5.3.2
       '@lucide/svelte':
-        specifier: ^1.94.0
-        version: 1.94.0(svelte@5.63.0)
+        specifier: ^1.95.0
+        version: 1.95.0(svelte@5.63.0)
       '@tauri-apps/api':
         specifier: ^2
         version: 2.13.0
@@ -235,8 +235,8 @@ packages:
   '@lezer/markdown@1.8.3':
     resolution: {integrity: sha512-rI5BN6IpWmigtUPwvWvFck8/nptMhyYshEKCnyponMu8B+lBlt1d9rMbwHm4ejS+wd1fwd6P7hgAWZirfZ1lYg==}
 
-  '@lucide/svelte@1.94.0':
-    resolution: {integrity: sha512-mS8AiC38M0lZ25gve4k4Fyw9K5ATWZlcbTOSRoaXsxqXTcVH0Xkxek7Pdk84Kac3sl7FXQn1wK/ItvCFD4ufyg==}
+  '@lucide/svelte@1.95.0':
+    resolution: {integrity: sha512-vBgvozB9QaQUT/WPqj6p5A5DpJvALLXtgvHrTHo4GeotnpCIBwZNwAJw702m6Xj7CW7vAr8o9IFdS4o6crJknA==}
     peerDependencies:
       svelte: ^5
 
@@ -1320,7 +1320,7 @@ snapshots:
       '@lezer/common': 1.5.7
       '@lezer/highlight': 1.2.5
 
-  '@lucide/svelte@1.94.0(svelte@5.63.0)':
+  '@lucide/svelte@1.95.0(svelte@5.63.0)':
     dependencies:
       svelte: 5.63.0
 
