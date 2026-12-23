@@ -1,4 +1,5 @@
 .ignore
+.pi/
 
 # Created by https://www.toptal.com/developers/gitignore/api/rust,node,svelte,web,linux,macos,windows
 # Edit at https://www.toptal.com/developers/gitignore?templates=rust,node,svelte,web,linux,macos,windows
@@ -128,10 +129,8 @@ web_modules/
 
 # dotenv environment variable files
 .env
-.env.development.local
-.env.test.local
-.env.production.local
-.env.local
+.env.*
+!.env.example
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache
