@@ -73,6 +73,7 @@ YomiはRustとSvelteKitで作られたTauriのデスクトップアプリです�
 YomiはTauriのデスクトップアプリとして動作します。SvelteKitのフロントエンドがTauri IPC経由でRustのコマンドを呼び出し、Rust側がAT Protocolへのリクエスト、SQLiteへの保存、コンテンツの解析、画像キャッシュ、デスクトップ連携を担当します。
 
 - 公開済み記事は著者のPDSにあります。Yomiは `site.standard.document`、`site.standard.publication`、`site.standard.graph.subscription`、`site.mochott.article` などのレコードを `com.atproto.repo.*` 経由で書き込みます。
+- Yomi独自のレコード（`app.yomi.reading`、`app.yomi.image`）は `backend/lexicons/` にスキーマを置き、PDSへ書き込む前に検証します。
 - グローバルの取得と検索には公開インデックスを使います。ローカル検索にはtrigramトークナイザーを使うSQLite FTS5を使用します。
 - 外部記事の本文はReadabilityで取得し、ammoniaでサニタイズして、ローカルの文書キャッシュに保存します。
 - ローカルデータはTauriのアプリデータディレクトリ（`yomi.db`）にあります。セッションはOSのキーチェーン、キャッシュ画像はアプリのキャッシュディレクトリを使います。
@@ -88,7 +89,8 @@ YomiはTauriのデスクトップアプリとして動作します。SvelteKit�
 ## プロジェクト構成
 
 ```text
-backend/    Tauri 2 application, Rust commands, AT Protocol client, SQLite storage
+ backend/    Tauri 2 application, Rust commands, AT Protocol client, SQLite storage
+  lexicons/          Yomi独自レコードのLexiconスキーマ
   src/atproto/      record fetching, identity resolution, discovery, search
   src/auth/         OAuth, app-password sessions, PDS writes
   src/commands/     Tauri command handlers

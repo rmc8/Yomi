@@ -73,6 +73,7 @@ Yomi is a Tauri desktop app built with Rust and SvelteKit. It reads Standard.sit
 Yomi runs as a Tauri desktop app. The SvelteKit frontend calls Rust commands over Tauri IPC; Rust handles AT Protocol requests, SQLite storage, content parsing, image caching, and desktop integration.
 
 - Published articles live on the author's PDS. Yomi writes `site.standard.document`, `site.standard.publication`, `site.standard.graph.subscription`, `site.mochott.article`, and related records through `com.atproto.repo.*`.
+- Yomi-specific records (`app.yomi.reading`, `app.yomi.image`) are defined in `backend/lexicons/` and validated before being written to the PDS.
 - Discover and search read public indexes; local search uses SQLite FTS5 with a trigram tokenizer.
 - External article bodies are fetched with Readability, sanitized with ammonia, and stored in the local document cache.
 - Local data lives in the Tauri app data directory (`yomi.db`). Sessions use the OS keychain; cached images use the app cache directory.
@@ -88,7 +89,8 @@ Public services used for discovery and profiles:
 ## Project layout
 
 ```text
-backend/    Tauri 2 application, Rust commands, AT Protocol client, SQLite storage
+ backend/    Tauri 2 application, Rust commands, AT Protocol client, SQLite storage
+  lexicons/          Lexicon schemas for Yomi-specific records
   src/atproto/      record fetching, identity resolution, discovery, search
   src/auth/         OAuth, app-password sessions, PDS writes
   src/commands/     Tauri command handlers

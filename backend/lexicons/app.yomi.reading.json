@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "record",
-      "description": "Per-document reading state (read flag, bookmark, scroll position) synced across Yomi devices.",
+      "description": "Per-document reading state (read flag, bookmark, scroll position) synced across Yomi devices. scrollBps is the normalized scroll position in basis points (0..10000).",
       "key": "any",
       "record": {
         "type": "object",
@@ -13,7 +13,7 @@
           "document": { "type": "string", "format": "at-uri" },
           "read": { "type": "boolean" },
           "bookmarked": { "type": "boolean" },
-          "scroll": { "type": "number" },
+          "scrollBps": { "type": "integer", "minimum": 0, "maximum": 10000 },
           "updatedAt": { "type": "string", "format": "datetime" }
         }
       }

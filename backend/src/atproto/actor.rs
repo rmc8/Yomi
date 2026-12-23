@@ -88,6 +88,45 @@ pub async fn get_actor_profile(
     })
 }
 
+/// Fetches public Bluesky profiles for multiple actors using batch `getProfiles`.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the request fails.
+pub async fn get_actor_profiles(
+    client: &reqwest::Client,
+    actors: &[String],
+) -> Result<Vec<ActorProfile>, AppError> {
+    #[derive(Deserialize)]
+    struct ProfilesResponse {
+        profiles: Vec<ActorProfile>,
+    }
+
+    let mut out = Vec::with_capacity(actors.len());
+    for chunk in actors.chunks(25) {
+        let query: Vec<(&str, &str)> = chunk
+            .iter()
+            .map(|did| ("actors", did.as_str()))
+            .collect();
+        let response = client
+            .get(format!(
+                "{PUBLIC_API_BASE}/xrpc/app.bsky.actor.getProfiles"
+            ))
+            .query(&query)
+            .send()
+            .await
+            .map_err(|err| AppError::Network(err.to_string()))?
+            .error_for_status()
+            .map_err(|err| AppError::Network(err.to_string()))?;
+        let payload: ProfilesResponse = response
+            .json()
+            .await
+            .map_err(|err| AppError::Network(err.to_string()))?;
+        out.extend(payload.profiles);
+    }
+    Ok(out)
+}
+
 /// Lists WhiteWind blog entries for an actor (for importing drafts).
 ///
 /// # Errors

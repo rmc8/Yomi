@@ -298,12 +298,16 @@ pub async fn upload_article_image(
         .and_then(|r| r.get("$link"))
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| AppError::Network("uploadBlob response missing cid".to_string()))?;
-    let record = serde_json::json!({
-        "$type": "app.yomi.image",
-        "image": blob,
-        "createdAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-    });
-    let created = auth.create_record("app.yomi.image", record).await?;
+    let record = crate::atproto::ImageRecord::new(
+        blob.clone(),
+        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    );
+    record.validate()?;
+    let value = serde_json::to_value(&record)
+        .map_err(|err| AppError::Network(format!("image record encode failed: {err}")))?;
+    let created = auth
+        .create_record(crate::atproto::IMAGE_COLLECTION, value)
+        .await?;
     let url = format!(
         "{}/xrpc/com.atproto.sync.getBlob?did={}&cid={cid}",
         auth.pds_url().trim_end_matches('/'),

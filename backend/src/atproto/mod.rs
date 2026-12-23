@@ -10,12 +10,13 @@ mod documents;
 mod identity;
 mod records;
 mod search;
+mod yomi;
 
 pub(crate) mod xrpc;
 
 pub use actor::{
-    get_actor_profile, get_author_posts, list_whitewind_entries, search_actors, ActorProfile,
-    ActorSearchResult, BskyPost,
+    get_actor_profile, get_actor_profiles, get_author_posts, list_whitewind_entries,
+    search_actors, ActorProfile, ActorSearchResult, BskyPost,
 };
 pub use documents::{
     list_documents, list_mochott_articles, list_mochott_publication, list_publications,
@@ -27,6 +28,10 @@ pub use records::{
 };
 pub use search::{
     fetch_discover_documents, search_pub_search_documents, search_standard_reader_documents,
+};
+pub use yomi::{
+    bps_to_scroll, reading_scroll_from_value, scroll_to_bps, ImageRecord, ReadingRecord,
+    IMAGE_COLLECTION, READING_COLLECTION, SCROLL_BPS_MAX,
 };
 
 const PUBLIC_API_BASE: &str = "https://public.api.bsky.app";
@@ -79,6 +84,8 @@ pub struct RemoteDocument {
 
 #[derive(Debug, Deserialize)]
 struct DidDocument {
+    #[serde(rename = "alsoKnownAs", default)]
+    also_known_as: Vec<String>,
     service: Option<Vec<DidService>>,
 }
 

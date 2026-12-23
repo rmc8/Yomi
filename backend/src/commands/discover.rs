@@ -104,6 +104,19 @@ pub async fn actors_get_profile(
     crate::atproto::get_actor_profile(&http, &actor).await
 }
 
+/// Fetches public Bluesky profiles for multiple actors in batches.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the request fails.
+#[tauri::command]
+pub async fn actors_get_profiles(
+    http: State<'_, reqwest::Client>,
+    actors: Vec<String>,
+) -> Result<Vec<crate::atproto::ActorProfile>, AppError> {
+    crate::atproto::get_actor_profiles(&http, &actors).await
+}
+
 /// Fetches recent Bluesky posts for an author profile.
 ///
 /// # Errors

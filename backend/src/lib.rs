@@ -108,6 +108,7 @@ pub fn run() {
             commands::publications_unsubscribe,
             commands::subscriptions_list,
             commands::actors_get_profile,
+            commands::actors_get_profiles,
             commands::actors_recent_posts,
             commands::mutes_list,
             commands::mutes_add,

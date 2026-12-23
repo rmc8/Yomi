@@ -1,4 +1,6 @@
-use super::{fetch_all_records, identity};
+use super::{
+    fetch_all_records, identity, reading_scroll_from_value, IMAGE_COLLECTION, READING_COLLECTION,
+};
 use crate::error::AppError;
 
 /// A remote `app.yomi.image` companion record (retention marker for an inline article image).
@@ -21,7 +23,7 @@ pub async fn list_image_records(
     pds_url: &str,
     did: &str,
 ) -> Result<Vec<RemoteImageRecord>, AppError> {
-    let records = fetch_all_records(client, pds_url, did, "app.yomi.image", 10).await?;
+    let records = fetch_all_records(client, pds_url, did, IMAGE_COLLECTION, 10).await?;
     let mut out = Vec::new();
     for env in records {
         let Some(cid) = env
@@ -80,7 +82,7 @@ pub async fn list_reading_records(
     pds_url: &str,
     did: &str,
 ) -> Result<Vec<RemoteReadingState>, AppError> {
-    let records = fetch_all_records(client, pds_url, did, "app.yomi.reading", 20).await?;
+    let records = fetch_all_records(client, pds_url, did, READING_COLLECTION, 20).await?;
     let mut out = Vec::new();
     for env in records {
         let Some(document) = env
@@ -98,7 +100,7 @@ pub async fn list_reading_records(
                 .value
                 .get("bookmarked")
                 .and_then(serde_json::Value::as_bool),
-            scroll: env.value.get("scroll").and_then(serde_json::Value::as_f64),
+            scroll: reading_scroll_from_value(&env.value),
         });
     }
     Ok(out)
