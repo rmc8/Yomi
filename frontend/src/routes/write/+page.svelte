@@ -415,7 +415,7 @@
           <img
             src={coverImageUrl}
             alt={title}
-            class="max-h-64 w-full rounded-lg border border-border object-cover"
+            class="aspect-[1.91/1] w-full rounded-lg border border-border object-cover"
             loading="lazy"
           />
         {/if}

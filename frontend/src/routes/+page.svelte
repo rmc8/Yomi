@@ -618,7 +618,7 @@
           <img
             src={selectedDoc.cover_image_url}
             alt={selectedDoc.title}
-            class="max-h-96 w-full rounded-lg border border-border object-cover"
+            class="aspect-[1.91/1] w-full rounded-lg border border-border object-cover"
             loading="lazy"
           />
         {/if}
@@ -677,7 +677,7 @@
           <img
             src={selectedDoc.cover_image_url}
             alt={selectedDoc.title}
-            class="max-h-96 w-full rounded-lg border border-border object-cover"
+            class="aspect-[1.91/1] w-full rounded-lg border border-border object-cover"
             loading="lazy"
           />
         {/if}
@@ -1022,7 +1022,7 @@
           <img
             src={selectedDoc.cover_image_url}
             alt={selectedDoc.title}
-            class="max-h-96 w-full rounded-lg border border-border object-cover"
+            class="aspect-[1.91/1] w-full rounded-lg border border-border object-cover"
             loading="lazy"
           />
         {/if}
