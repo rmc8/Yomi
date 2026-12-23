@@ -1,3 +1,5 @@
+pub mod session_store;
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;

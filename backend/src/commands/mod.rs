@@ -207,6 +207,7 @@ pub async fn auth_login_app_password(
     password: String,
 ) -> Result<crate::auth::AccountSummary, AppError> {
     let session = crate::auth::login_with_app_password(&http, &handle, &password).await?;
+    crate::auth::session_store::save_session(&session)?;
     db.upsert_account(
         &session.did,
         &session.handle,
@@ -241,5 +242,6 @@ pub fn accounts_list(
 /// Returns [`AppError`] on database failure.
 #[tauri::command]
 pub fn auth_logout(db: State<'_, Database>, did: String) -> Result<(), AppError> {
+    crate::auth::session_store::delete_session(&did)?;
     db.delete_account(&did)
 }
