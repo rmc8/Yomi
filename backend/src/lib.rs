@@ -1,13 +1,21 @@
 extern crate alloc;
 
-#[allow(dead_code)]
-mod builder_types;
-#[allow(dead_code, unused_imports, non_snake_case)]
+// Generated lexicon bindings: keep lint noise out of hand-written application code.
+#[allow(
+    clippy::all,
+    clippy::pedantic,
+    dead_code,
+    unused_imports,
+    non_snake_case
+)]
 mod app_standard_reader;
 pub mod atproto;
 pub mod auth;
+#[allow(clippy::all, clippy::pedantic, dead_code)]
+mod builder_types;
 pub mod commands;
 pub mod db;
+pub mod delivery;
 pub mod desktop;
 pub mod error;
 pub mod i18n;
@@ -33,7 +41,9 @@ pub fn run() {
         .plugin(
             tauri_plugin_log::Builder::new()
                 .target(tauri_plugin_log::Target::new(
-                    tauri_plugin_log::TargetKind::LogDir { file_name: Some("yomi".to_string()) },
+                    tauri_plugin_log::TargetKind::LogDir {
+                        file_name: Some("yomi".to_string()),
+                    },
                 ))
                 .level(log::LevelFilter::Info)
                 .build(),
@@ -93,6 +103,7 @@ pub fn run() {
             commands::documents_upload_cover,
             commands::documents_upload_image,
             commands::publications_list,
+            commands::publications_create,
             commands::publications_subscribe,
             commands::publications_unsubscribe,
             commands::subscriptions_list,
@@ -103,6 +114,7 @@ pub fn run() {
             commands::mutes_remove,
             commands::documents_reconcile,
             commands::image_cache_fetch,
+            commands::link_preview,
             commands::export_data,
             commands::import_data,
             commands::app_print,
@@ -110,7 +122,6 @@ pub fn run() {
             commands::background_sync_tick,
             commands::update_tray_unread,
             commands::show_desktop_notification,
-            commands::background_sync_tick,
             commands::unread_document_count,
             commands::images_cleanup,
             commands::images_list,
