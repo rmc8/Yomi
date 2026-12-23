@@ -2,6 +2,8 @@
 @import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant data-horizontal (&:is([data-orientation="horizontal"], [data-horizontal]));
+@custom-variant data-vertical (&:is([data-orientation="vertical"], [data-vertical]));
 
 :root {
   --radius: 0.5rem;
@@ -120,6 +122,7 @@
 
 @theme inline {
   --font-sans: "Noto Sans", "Noto Sans JP", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", system-ui, -apple-system, sans-serif;
+  --font-editorial: "Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -151,6 +154,31 @@
   body {
     @apply bg-background text-foreground font-sans antialiased;
   }
+}
+
+.editor-title {
+  font-family: var(--font-editorial);
+  font-weight: 600;
+  font-optical-sizing: auto;
+}
+
+.editor-title::placeholder {
+  color: color-mix(in oklch, var(--foreground) 20%, transparent);
+}
+
+[data-slot="switch"] {
+  border-color: var(--border);
+  background-color: color-mix(in oklch, var(--foreground) 16%, transparent);
+}
+
+[data-slot="switch"][data-checked] {
+  border-color: var(--primary);
+  background-color: var(--primary);
+}
+
+[data-slot="switch"] [data-slot="switch-thumb"] {
+  background-color: var(--card);
+  box-shadow: 0 1px 2px color-mix(in oklch, var(--foreground) 25%, transparent);
 }
 
 :root[data-font="system"] {

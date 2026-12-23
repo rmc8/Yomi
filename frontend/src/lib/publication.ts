@@ -14,6 +14,34 @@ export function isStandardPublication(pub: PublicationRecord): boolean {
   return pub.uri.includes("/site.standard.publication/");
 }
 
+/** True for the synthetic publication mapped from `site.mochott.profile/self`. */
+export function isMochottPublication(pub: PublicationRecord): boolean {
+  return pub.uri.includes("/site.mochott.profile/");
+}
+
+/** True when the target is delivered in Mochott mode (Mochott-hosted or profile-only). */
+export function isMochottModePublication(pub: PublicationRecord): boolean {
+  return isMochottPublication(pub) || publicationPlatform(pub.url) === "Mochott";
+}
+
+/** Normalizes trailing slashes/case for comparing publication URLs. */
+export function normalizePublicationUrl(url: string): string {
+  return url.trim().replace(/\/+$/, "").toLowerCase();
+}
+
+/**
+ * Delivery targets: every Standard.site publication plus a Mochott profile target only when
+ * no Standard.site publication already renders at the same URL.
+ */
+export function deliveryPublications(publications: PublicationRecord[]): PublicationRecord[] {
+  const standards = publications.filter(isStandardPublication);
+  const standardUrls = new Set(standards.map((p) => normalizePublicationUrl(p.url)));
+  const profile = publications.find(
+    (p) => isMochottPublication(p) && !standardUrls.has(normalizePublicationUrl(p.url))
+  );
+  return profile ? [...standards, profile] : standards;
+}
+
 /** Host-derived platform name; custom domains fall back to their host. */
 export function publicationPlatform(url: string): string {
   try {

@@ -11,12 +11,17 @@
   import { Badge } from "#lib/components/ui/badge";
   import { Separator } from "#lib/components/ui/separator";
   import { Skeleton } from "#lib/components/ui/skeleton";
+  import { Slider } from "#lib/components/ui/slider";
+  import { Spinner } from "#lib/components/ui/spinner";
+  import { Switch } from "#lib/components/ui/switch";
   import * as Alert from "#lib/components/ui/alert";
   import * as AlertDialog from "#lib/components/ui/alert-dialog";
   import * as Dialog from "#lib/components/ui/dialog";
   import * as Empty from "#lib/components/ui/empty";
+  import * as Field from "#lib/components/ui/field";
   import * as Select from "#lib/components/ui/select";
   import * as Tabs from "#lib/components/ui/tabs";
+  import * as ToggleGroup from "#lib/components/ui/toggle-group";
   import SearchIcon from "@lucide/svelte/icons/search";
   import BookmarkIcon from "@lucide/svelte/icons/bookmark";
   import CheckIcon from "@lucide/svelte/icons/check";
@@ -973,15 +978,14 @@
     }
   }
 
-  async function toggleHiddenLabel(label: string) {
-    const next = hiddenLabels.includes(label)
-      ? hiddenLabels.filter((l) => l !== label)
-      : [...hiddenLabels, label];
+  async function updateHiddenLabels(next: string[]) {
+    const previous = hiddenLabels;
     hiddenLabels = next;
     try {
       await setLabelRules(next);
       labelRulesStatus = null;
     } catch (err) {
+      hiddenLabels = previous;
       labelRulesStatus = formatError(err);
     }
   }
@@ -1962,22 +1966,33 @@
         </Select.Root>
       </div>
 
-      <div class="flex flex-col gap-2">
+      <Field.Field>
         <div class="flex items-center justify-between">
-          <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.fontSize")}</span>
-          <span class="text-xs text-muted-foreground tabular-nums">{themeStore.fontSize}px</span>
+          <Field.FieldLabel
+            for="settings-font-size"
+            class="text-xs font-medium text-muted-foreground"
+          >
+            {i18n.t("settings.fontSize")}
+          </Field.FieldLabel>
+          <span class="text-xs text-muted-foreground tabular-nums">
+            {themeStore.fontSize}px
+          </span>
         </div>
-        <input
-          type="range"
-          min="14"
-          max="24"
-          step="1"
+        <Slider
+          id="settings-font-size"
+          type="single"
+          min={14}
+          max={24}
+          step={1}
           value={themeStore.fontSize}
+          onValueChange={(value) => {
+            if (typeof value === "number") {
+              themeStore.setFontSize(value);
+            }
+          }}
           aria-label={i18n.t("settings.fontSizeAria")}
-          class="h-2 w-full cursor-pointer accent-primary"
-          oninput={(e) => themeStore.setFontSize(Number(e.currentTarget.value))}
         />
-      </div>
+      </Field.Field>
 
       <div class="flex flex-col gap-2">
         <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.labels")}</span>
@@ -2003,46 +2018,63 @@
         </Select.Root>
       </div>
 
-      <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.hiddenLabels")}</span>
-        <p class="text-xs text-muted-foreground">{i18n.t("settings.hiddenLabelsDescription")}</p>
-        <div class="flex flex-wrap gap-1.5">
-          {#each SENSITIVE_LABEL_OPTIONS as label (label)}
-            <Button
-              type="button"
-              variant={hiddenLabels.includes(label) ? "default" : "outline"}
-              size="sm"
-              class="h-7 px-2.5 text-xs"
-              onclick={() => void toggleHiddenLabel(label)}
-            >
-              {label}
-            </Button>
-          {/each}
-        </div>
-        {#if labelRulesStatus}
-          <p class="text-xs text-destructive">{labelRulesStatus}</p>
-        {/if}
-      </div>
+      <Field.FieldGroup class="gap-2">
+        <Field.Field>
+          <Field.FieldLabel
+            for="settings-hidden-labels"
+            class="text-xs font-medium text-muted-foreground"
+          >
+            {i18n.t("settings.hiddenLabels")}
+          </Field.FieldLabel>
+          <Field.FieldDescription class="text-xs">
+            {i18n.t("settings.hiddenLabelsDescription")}
+          </Field.FieldDescription>
+          <ToggleGroup.Root
+            type="multiple"
+            value={hiddenLabels}
+            onValueChange={(next) => {
+              if (Array.isArray(next)) void updateHiddenLabels(next.map(String));
+            }}
+            spacing={1}
+            variant="outline"
+            class="flex-wrap"
+            aria-labelledby="settings-hidden-labels"
+          >
+            {#each SENSITIVE_LABEL_OPTIONS as label (label)}
+              <ToggleGroup.Item value={label} size="sm" class="h-7 px-2.5 text-xs">
+                {label}
+              </ToggleGroup.Item>
+            {/each}
+          </ToggleGroup.Root>
+          {#if labelRulesStatus}
+            <Field.FieldError class="text-xs">{labelRulesStatus}</Field.FieldError>
+          {/if}
+        </Field.Field>
+      </Field.FieldGroup>
 
-      <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.background")}</span>
-        <label class="flex items-center justify-between gap-3 text-sm">
-          <span>{i18n.t("settings.backgroundSync")}</span>
-          <input
-            type="checkbox"
+      <Field.FieldGroup class="gap-3">
+        <Field.Field orientation="horizontal" class="justify-between">
+          <Field.FieldLabel for="settings-background-sync" class="font-normal">
+            {i18n.t("settings.backgroundSync")}
+          </Field.FieldLabel>
+          <Switch
+            id="settings-background-sync"
             checked={backgroundStore.backgroundSync}
-            onchange={(e) => backgroundStore.setBackgroundSync(e.currentTarget.checked)}
+            onCheckedChange={(checked) =>
+              backgroundStore.setBackgroundSync(checked)}
           />
-        </label>
-        <label class="flex items-center justify-between gap-3 text-sm">
-          <span>{i18n.t("settings.notifyNew")}</span>
-          <input
-            type="checkbox"
+        </Field.Field>
+        <Field.Field orientation="horizontal" class="justify-between">
+          <Field.FieldLabel for="settings-notify-new" class="font-normal">
+            {i18n.t("settings.notifyNew")}
+          </Field.FieldLabel>
+          <Switch
+            id="settings-notify-new"
             checked={backgroundStore.notifyNew}
-            onchange={(e) => backgroundStore.setNotifyNew(e.currentTarget.checked)}
+            onCheckedChange={(checked) => backgroundStore.setNotifyNew(checked)}
           />
-        </label>
-      </div>
+        </Field.Field>
+      </Field.FieldGroup>
 
       <div class="flex flex-col gap-2">
         <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.images")}</span>
@@ -2054,7 +2086,10 @@
             disabled={imageCleanupBusy}
             onclick={() => void handleCleanupImages()}
           >
-            {imageCleanupBusy ? "..." : i18n.t("settings.imageCleanup")}
+            {#if imageCleanupBusy}
+              <Spinner data-icon="inline-start" />
+            {/if}
+            {i18n.t("settings.imageCleanup")}
           </Button>
         </div>
         {#if imageCleanupStatus}

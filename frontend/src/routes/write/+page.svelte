@@ -4,12 +4,24 @@
   import { renderMarkdown } from "#lib/markdown";
   import { i18n } from "#lib/i18n.svelte";
   import { cn } from "#lib/utils";
-  import { isStandardPublication, publicationLabel } from "#lib/publication";
+  import {
+    deliveryPublications,
+    isMochottModePublication,
+    isStandardPublication,
+    publicationLabel
+  } from "#lib/publication";
+  import { Badge } from "#lib/components/ui/badge";
   import { Button } from "#lib/components/ui/button";
+  import { Checkbox } from "#lib/components/ui/checkbox";
   import { Input } from "#lib/components/ui/input";
   import { Separator } from "#lib/components/ui/separator";
+  import { Spinner } from "#lib/components/ui/spinner";
+  import * as Alert from "#lib/components/ui/alert";
   import * as AlertDialog from "#lib/components/ui/alert-dialog";
   import * as Dialog from "#lib/components/ui/dialog";
+  import * as Empty from "#lib/components/ui/empty";
+  import * as Field from "#lib/components/ui/field";
+  import * as InputGroup from "#lib/components/ui/input-group";
   import * as Select from "#lib/components/ui/select";
   import * as Tabs from "#lib/components/ui/tabs";
   import MarkdownEditor from "#lib/components/MarkdownEditor.svelte";
@@ -23,6 +35,7 @@
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import {
     cacheImage,
+    createPublication,
     deleteDraft,
     deleteRemoteDocument,
     formatError,
@@ -63,6 +76,12 @@
   let uploadingCover = $state(false);
   let mirrorMochott = $state<boolean>(readMirrorPref());
   let mirrorMochottUri = $state<string | null>(null);
+  let publicationDialogOpen = $state(false);
+  let newPublicationUrl = $state("");
+  let newPublicationName = $state("");
+  let newPublicationDescription = $state("");
+  let creatingPublication = $state(false);
+  let publicationError = $state<string | null>(null);
 
   function readMirrorPref(): boolean {
     if (typeof localStorage === "undefined") return false;
@@ -104,7 +123,11 @@
       : publishedDocs.filter((d) => d.site_ref === selectedPublicationUri)
   );
 
-  const targetPublications = $derived(publications.filter(isStandardPublication));
+  const targetPublications = $derived(deliveryPublications(publications));
+  const selectedPublicationIsMochott = $derived.by(() => {
+    const pub = targetPublications.find((p) => p.uri === publishPublicationUri);
+    return pub ? isMochottModePublication(pub) : false;
+  });
 
   const selectedPublicationLabel = $derived.by(() => {
     if (selectedPublicationUri === "all") return i18n.t("write.allPublications");
@@ -198,9 +221,10 @@
 
   async function loadPublishedCache() {
     publications = await listPublications(activeAccountDid);
-    const targets = publications.filter(isStandardPublication);
+    const targets = deliveryPublications(publications);
     if (!targets.some((p) => p.uri === publishPublicationUri)) {
-      publishPublicationUri = targets[0]?.uri ?? "";
+      const preferred = targets.find(isStandardPublication) ?? targets[0];
+      publishPublicationUri = preferred?.uri ?? "";
     }
     publishedDocs = await listDocuments({
       scope: "all",
@@ -328,10 +352,13 @@
       resetCoverState();
       mirrorMochottUri = await getMochottMirror(full.uri).catch(() => null);
       if (mirrorMochottUri) setMirrorPref(true);
-      readOnlyReason =
-        full.content_type && full.content_type !== "at.markpub.markdown"
-          ? i18n.t("write.unsupportedContent", { type: full.content_type })
-          : null;
+      const isEditableContent =
+        !full.content_type ||
+        full.content_type === "at.markpub.markdown" ||
+        full.content_type === "site.mochott.article";
+      readOnlyReason = isEditableContent
+        ? null
+        : i18n.t("write.unsupportedContent", { type: full.content_type ?? "" });
       description = full.description ?? "";
       scheduledAt = "";
       if (full.site_ref.startsWith("at://")) {
@@ -454,7 +481,7 @@
         await deleteRemoteDocument(editingRemoteUri);
         startNewDraft();
         setStatus(i18n.t("write.deletedRemote"));
-        await refreshPublished();
+        await refreshPublished(true);
       } catch (err) {
         setStatus(i18n.t("write.deleteFailed", { error: formatError(err) }), true);
       }
@@ -468,6 +495,35 @@
       await refreshDrafts();
     } catch (err) {
       setStatus(formatError(err), true);
+    }
+  }
+
+  async function handleCreatePublication() {
+    const url = newPublicationUrl.trim();
+    const name = newPublicationName.trim();
+    if (!name || !/^https?:\/\/\S+$/i.test(url)) {
+      publicationError = i18n.t("write.publicationFormInvalid");
+      return;
+    }
+    creatingPublication = true;
+    publicationError = null;
+    try {
+      const created = await createPublication({
+        url,
+        name,
+        description: newPublicationDescription.trim() || null
+      });
+      publications = await listPublications(activeAccountDid);
+      publishPublicationUri = created.uri;
+      publicationDialogOpen = false;
+      newPublicationUrl = "";
+      newPublicationName = "";
+      newPublicationDescription = "";
+      setStatus(i18n.t("write.publicationCreated"));
+    } catch (err) {
+      publicationError = formatError(err);
+    } finally {
+      creatingPublication = false;
     }
   }
 
@@ -552,19 +608,19 @@
         scheduled_at: scheduledAt ? new Date(scheduledAt).toISOString() : null,
         cover_image: coverBlob,
         remove_cover_image: coverRemoving,
-        mirror_mochott: mirrorMochott
+        mirror_mochott: selectedPublicationIsMochott || mirrorMochott
       };
       if (editingRemoteUri) {
         const res = await updateDocument(editingRemoteUri, payload);
         mirrorMochottUri = res.mochott_uri ?? mirrorMochottUri;
         setStatus(i18n.t("write.updatedRemote", { uri: res.uri }));
-        await refreshPublished();
+        await refreshPublished(true);
       } else {
         const res = await publishDocument(payload);
         editingRemoteUri = res.uri;
         mirrorMochottUri = res.mochott_uri ?? null;
         setStatus(i18n.t("write.publishedRemote", { uri: res.uri }));
-        await refreshPublished();
+        await refreshPublished(true);
       }
     } catch (err) {
       const key = editingRemoteUri ? "write.updateFailed" : "write.publishFailed";
@@ -652,21 +708,29 @@
         disabled={saving || isReadOnly}
         onclick={() => void handleSave()}
       >
-        <SaveIcon data-icon="inline-start" />
-        {saving ? "..." : i18n.t("action.save")}
+        {#if saving}
+          <Spinner data-icon="inline-start" />
+        {:else}
+          <SaveIcon data-icon="inline-start" />
+        {/if}
+        {i18n.t("action.save")}
       </Button>
 
       <Button size="sm" disabled={publishing || isReadOnly} onclick={requestPublish}>
-        <SendIcon data-icon="inline-start" />
-        {publishing ? "..." : editingRemoteUri ? i18n.t("action.update") : i18n.t("action.publish")}
+        {#if publishing}
+          <Spinner data-icon="inline-start" />
+        {:else}
+          <SendIcon data-icon="inline-start" />
+        {/if}
+        {editingRemoteUri ? i18n.t("action.update") : i18n.t("action.publish")}
       </Button>
     </div>
   </header>
 
   <div class="flex min-h-0 flex-1 overflow-hidden">
     <!-- Draft / Published List -->
-    <aside class="flex w-64 shrink-0 flex-col border-r border-border bg-card">
-      <div class="px-3 py-2.5">
+    <aside class="flex w-64 shrink-0 flex-col border-r border-border bg-card/85">
+      <div class="px-4 pb-2.5 pt-4">
         <Tabs.Root
           bind:value={sidebarTab}
           onValueChange={(v) => {
@@ -712,7 +776,13 @@
       <div class="flex-1 overflow-y-auto">
         {#if sidebarTab === "drafts"}
           {#if drafts.length === 0}
-            <p class="p-4 text-xs text-muted-foreground">{i18n.t("write.noDrafts")}</p>
+            <Empty.Root class="border-0 p-4">
+              <Empty.Header class="gap-1">
+                <Empty.Description class="text-xs">
+                  {i18n.t("write.noDrafts")}
+                </Empty.Description>
+              </Empty.Header>
+            </Empty.Root>
           {:else}
             <ul class="flex flex-col divide-y divide-border">
               {#each drafts as draft (draft.id)}
@@ -720,12 +790,21 @@
                   <button
                     type="button"
                     class={cn(
-                      "flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-accent/60",
-                      selectedId === draft.id && !editingRemoteUri && "bg-accent"
+                      "group relative flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-accent/50",
+                      selectedId === draft.id && !editingRemoteUri && "bg-accent/80"
                     )}
                     onclick={() => openDraft(draft)}
                   >
-                    <span class="truncate text-sm font-medium">
+                    <span
+                      aria-hidden="true"
+                      class={cn(
+                        "absolute inset-y-2 left-0 w-[2px] rounded-r-full bg-primary transition-opacity",
+                        selectedId === draft.id && !editingRemoteUri
+                          ? "opacity-100"
+                          : "opacity-0 group-hover:opacity-40"
+                      )}
+                    ></span>
+                    <span class="truncate pr-2 text-sm font-medium">
                       {draft.title || i18n.t("write.untitledDraft")}
                     </span>
                     <span class="text-[11px] text-muted-foreground tabular-nums">
@@ -737,11 +816,15 @@
             </ul>
           {/if}
         {:else if filteredPublishedDocs.length === 0}
-          <p class="p-4 text-xs text-muted-foreground">
-            {activeAccountDid === "local"
-              ? i18n.t("write.loginToSeePublished")
-              : i18n.t("write.noPublished")}
-          </p>
+          <Empty.Root class="border-0 p-4">
+            <Empty.Header class="gap-1">
+              <Empty.Description class="text-xs">
+                {activeAccountDid === "local"
+                  ? i18n.t("write.loginToSeePublished")
+                  : i18n.t("write.noPublished")}
+              </Empty.Description>
+            </Empty.Header>
+          </Empty.Root>
         {:else}
           <ul class="flex flex-col divide-y divide-border">
             {#each filteredPublishedDocs as doc (doc.uri)}
@@ -749,12 +832,21 @@
                 <button
                   type="button"
                   class={cn(
-                    "flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-accent/60",
-                    editingRemoteUri === doc.uri && "bg-accent"
+                    "group relative flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-accent/50",
+                    editingRemoteUri === doc.uri && "bg-accent/80"
                   )}
                   onclick={() => void openPublished(doc)}
                 >
-                  <span class="truncate text-sm font-medium">
+                  <span
+                    aria-hidden="true"
+                    class={cn(
+                      "absolute inset-y-2 left-0 w-[2px] rounded-r-full bg-primary transition-opacity",
+                      editingRemoteUri === doc.uri
+                        ? "opacity-100"
+                        : "opacity-0 group-hover:opacity-40"
+                    )}
+                  ></span>
+                  <span class="truncate pr-2 text-sm font-medium">
                     {doc.title || i18n.t("write.untitledArticle")}
                   </span>
                   <span class="truncate text-[11px] text-muted-foreground tabular-nums">
@@ -769,14 +861,16 @@
     </aside>
 
     <!-- Editor / Preview -->
-    <main class="flex min-w-0 flex-1 flex-col overflow-y-auto">
-      <div class="flex flex-1 flex-col px-10 py-8">
-        <div class="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4">
+    <main class="min-w-0 flex-1 overflow-y-auto bg-muted/25">
+      <div class="flex min-h-full flex-col px-6 py-6 sm:px-8 sm:py-8">
+        <div class="mx-auto flex w-full max-w-[1120px] flex-1 flex-col">
+          <div class="relative flex flex-1 flex-col gap-5 rounded-2xl border border-border/80 bg-card px-5 py-7 shadow-[0_1px_0_rgba(255,255,255,0.5)_inset,0_28px_70px_-55px_rgba(54,36,22,0.55)] sm:px-12 sm:py-10">
+            <span aria-hidden="true" class="pointer-events-none absolute inset-y-10 left-6 hidden w-px bg-primary/40 sm:block"></span>
         {#if displayedCoverUrl}
           <img
             src={displayedCoverUrl}
             alt={title || i18n.t("write.cover")}
-            class="aspect-[1.91/1] max-h-80 w-full rounded-lg border border-border object-cover"
+            class="aspect-[1.91/1] max-h-72 w-full rounded-xl border border-border/80 object-cover"
             loading="lazy"
             onerror={() => {
               if (coverPreviewUrl) {
@@ -803,195 +897,274 @@
 
         <Input
           placeholder={i18n.t("write.titlePlaceholder")}
-          class="h-auto border-0 bg-transparent px-0 py-1 text-4xl font-bold tracking-[-0.02em] shadow-none placeholder:text-muted-foreground/50 focus-visible:ring-0 disabled:opacity-80 dark:bg-transparent md:text-5xl"
+          class="editor-title h-auto border-0 bg-transparent px-0 py-1 text-[2.15rem] leading-[1.15] tracking-[-0.025em] shadow-none placeholder:text-foreground/20 focus-visible:ring-0 disabled:opacity-80 dark:bg-transparent md:text-5xl"
           disabled={isReadOnly}
           bind:value={title}
         />
 
-        <div class="grid grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-x-4 gap-y-3 rounded-lg border border-border bg-muted/20 p-4">
-          <label for="write-publication" class="pt-1.5 text-xs font-medium text-muted-foreground">
-            {i18n.t("write.delivery")}
-          </label>
-          <div class="flex flex-col gap-1.5">
-            <Select.Root type="single" bind:value={publishPublicationUri}>
-              <Select.Trigger
-                id="write-publication"
-                size="sm"
-                class="w-full text-xs"
-                aria-label={i18n.t("write.publicationAria")}
-                disabled={isReadOnly}
-              >
-                {publishPublicationLabel}
-              </Select.Trigger>
-              <Select.Content>
-                <Select.Group>
-                  {#each targetPublications as pub (pub.uri)}
-                    <Select.Item value={pub.uri} label={publicationLabel(pub)}>
-                      {publicationLabel(pub)}
-                    </Select.Item>
-                  {/each}
-                </Select.Group>
-              </Select.Content>
-            </Select.Root>
-            <label
-              class="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
-              title={i18n.t("write.mirrorMochottHint")}
-            >
-              <input
-                type="checkbox"
-                class="size-3.5 accent-primary"
-                disabled={isReadOnly}
-                checked={mirrorMochott}
-                onchange={(e) => setMirrorPref(e.currentTarget.checked)}
-              />
-              {i18n.t("write.mirrorMochott")}
-            </label>
-          </div>
-
-          <label for="write-slug" class="pt-1.5 text-xs font-medium text-muted-foreground">
-            {i18n.t("write.slug")}
-          </label>
-          <div class="flex flex-col gap-1">
-            <div class="flex items-center gap-1.5">
-              <span class="shrink-0 text-xs text-muted-foreground">/</span>
-              <Input
-                id="write-slug"
-                placeholder="my-first-post"
-                class="h-8 min-w-0 w-full flex-1 text-xs"
-                autocapitalize="none"
-                autocorrect="off"
-                spellcheck={false}
-                disabled={isReadOnly}
-                bind:value={slug}
-              />
-            </div>
-            <p class="text-[11px] text-muted-foreground">{i18n.t("write.slugHint")}</p>
-          </div>
-
-          <label for="write-tags" class="pt-1.5 text-xs font-medium text-muted-foreground">
-            {i18n.t("write.tags")}
-          </label>
-          <div class="flex min-h-8 flex-wrap items-center gap-1.5 rounded-md border border-input px-2 py-1 focus-within:border-ring">
-            {#each tags as tag (tag)}
-              <span class="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-foreground">
-                {tag}
-                <button
-                  type="button"
-                  class="rounded leading-none text-muted-foreground transition-colors hover:text-destructive disabled:opacity-50"
-                  aria-label={i18n.t("write.removeTag")}
-                  title={i18n.t("write.removeTag")}
-                  disabled={isReadOnly}
-                  onclick={() => removeTag(tag)}
-                >×</button>
-              </span>
-            {/each}
-            <input
-              id="write-tags"
-              class="min-w-32 flex-1 bg-transparent py-0.5 text-xs text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-50"
-              placeholder={i18n.t("write.tagsPlaceholder")}
-              disabled={isReadOnly}
-              bind:value={tagInput}
-              onkeydown={handleTagKeydown}
-              onblur={commitTagInput}
-            />
-          </div>
-
-          <label for="write-description" class="pt-1.5 text-xs font-medium text-muted-foreground">
-            {i18n.t("write.description")}
-          </label>
-          <Input
-            id="write-description"
-            class="h-8 min-w-0 w-full text-xs"
-            disabled={isReadOnly}
-            bind:value={description}
-          />
-
-          <label for="write-schedule" class="pt-1.5 text-xs font-medium text-muted-foreground">
-            {i18n.t("write.schedule")}
-          </label>
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <input
-              id="write-schedule"
-              type="datetime-local"
-              class="h-8 w-full rounded-md border border-input bg-transparent px-2 text-xs text-foreground outline-none focus:border-ring disabled:opacity-50"
-              disabled={isReadOnly}
-              bind:value={scheduledAt}
-            />
-            {#if scheduledAt}
-              <span class="text-[11px] text-muted-foreground">{i18n.t("write.scheduleNotice")}</span>
-            {/if}
-          </div>
-
-          <span class="pt-1.5 text-xs font-medium text-muted-foreground">
-            {i18n.t("write.cover")}
-          </span>
-          <div class="flex flex-wrap items-center gap-2">
-            <label
-              class={cn(
-                "inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs transition-colors hover:bg-muted",
-                (uploadingCover || isReadOnly) && "pointer-events-none opacity-50"
-              )}
-            >
-              <ImageIcon class="size-4 text-muted-foreground" />
-              {uploadingCover ? "..." : i18n.t("write.chooseCover")}
-              <input
-                type="file"
-                accept="image/*"
-                class="hidden"
-                disabled={uploadingCover || isReadOnly}
-                onchange={handleCoverFile}
-              />
-            </label>
-            {#if hasCover}
+        <div class="border-y border-border/70 py-4">
+          <Field.FieldGroup class="gap-4">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-2.5">
+              <Field.Field orientation="horizontal" class="w-auto items-center gap-2">
+                <Field.FieldLabel
+                  for="write-publication"
+                  class="text-xs font-medium text-muted-foreground"
+                >
+                  {i18n.t("write.delivery")}
+                </Field.FieldLabel>
+                <Select.Root type="single" bind:value={publishPublicationUri}>
+                  <Select.Trigger
+                    id="write-publication"
+                    size="sm"
+                    class="h-8 w-60 max-w-full bg-background text-xs"
+                    aria-label={i18n.t("write.publicationAria")}
+                    disabled={isReadOnly}
+                  >
+                    {publishPublicationLabel}
+                  </Select.Trigger>
+                  <Select.Content>
+                    <Select.Group>
+                      {#each targetPublications as pub (pub.uri)}
+                        <Select.Item value={pub.uri} label={publicationLabel(pub)}>
+                          {publicationLabel(pub)}
+                        </Select.Item>
+                      {/each}
+                    </Select.Group>
+                  </Select.Content>
+                </Select.Root>
+              </Field.Field>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                class="h-8 text-xs"
-                disabled={isReadOnly}
-                onclick={handleRemoveCover}
+                class="h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
+                disabled={isReadOnly || activeAccountDid === "local"}
+                onclick={() => {
+                  publicationError = null;
+                  publicationDialogOpen = true;
+                }}
               >
-                {i18n.t("write.removeCover")}
+                <PlusIcon data-icon="inline-start" />
+                {i18n.t("write.newPublication")}
               </Button>
-            {/if}
-          </div>
+              {#if !selectedPublicationIsMochott}
+                <Field.Field
+                  orientation="horizontal"
+                  class="ml-auto w-auto items-center gap-2"
+                  title={i18n.t("write.mirrorMochottHint")}
+                >
+                  <Checkbox
+                    id="write-mirror-mochott"
+                    checked={mirrorMochott}
+                    onCheckedChange={(checked) => setMirrorPref(checked)}
+                    disabled={isReadOnly}
+                  />
+                  <Field.FieldLabel
+                    for="write-mirror-mochott"
+                    class="text-xs font-normal text-muted-foreground"
+                  >
+                    {i18n.t("write.mirrorMochott")}
+                  </Field.FieldLabel>
+                </Field.Field>
+              {/if}
+            </div>
+
+            <Field.FieldGroup
+              class="mt-4 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2"
+            >
+              <Field.Field class="min-w-0">
+                <Field.FieldLabel
+                  for="write-slug"
+                  class="text-xs font-medium text-muted-foreground"
+                >
+                  {i18n.t("write.slug")}
+                </Field.FieldLabel>
+                <InputGroup.Root>
+                  <InputGroup.Addon align="inline-start" class="pl-2 text-xs">
+                    /
+                  </InputGroup.Addon>
+                  <InputGroup.Input
+                    id="write-slug"
+                    placeholder="my-first-post"
+                    class="h-8 text-xs"
+                    autocapitalize="none"
+                    autocorrect="off"
+                    spellcheck={false}
+                    disabled={isReadOnly}
+                    bind:value={slug}
+                  />
+                </InputGroup.Root>
+                <Field.FieldDescription class="text-[11px] leading-relaxed">
+                  {i18n.t("write.slugHint")}
+                </Field.FieldDescription>
+              </Field.Field>
+
+              <Field.Field class="min-w-0">
+                <Field.FieldLabel
+                  for="write-schedule"
+                  class="text-xs font-medium text-muted-foreground"
+                >
+                  {i18n.t("write.schedule")}
+                </Field.FieldLabel>
+                <Input
+                  id="write-schedule"
+                  type="datetime-local"
+                  class="h-8 w-full bg-background text-xs"
+                  disabled={isReadOnly}
+                  bind:value={scheduledAt}
+                />
+                {#if scheduledAt}
+                  <Field.FieldDescription class="text-[11px]">
+                    {i18n.t("write.scheduleNotice")}
+                  </Field.FieldDescription>
+                {/if}
+              </Field.Field>
+
+              <Field.Field class="min-w-0">
+                <Field.FieldLabel
+                  for="write-tags"
+                  class="text-xs font-medium text-muted-foreground"
+                >
+                  {i18n.t("write.tags")}
+                </Field.FieldLabel>
+                <InputGroup.Root class="h-auto min-h-8 flex-wrap gap-1.5 py-1">
+                  {#each tags as tag (tag)}
+                    <Badge
+                      variant="secondary"
+                      class="rounded-full bg-muted/60 px-2.5 py-0.5 text-[11px] font-normal"
+                    >
+                      {tag}
+                      <button
+                        type="button"
+                        class="rounded leading-none text-muted-foreground transition-colors hover:text-destructive disabled:opacity-50"
+                        aria-label={i18n.t("write.removeTag")}
+                        title={i18n.t("write.removeTag")}
+                        disabled={isReadOnly}
+                        onclick={() => removeTag(tag)}
+                      >×</button>
+                    </Badge>
+                  {/each}
+                  <InputGroup.Input
+                    id="write-tags"
+                    class="h-auto min-w-24 flex-1 py-0.5 text-xs"
+                    placeholder={i18n.t("write.tagsPlaceholder")}
+                    disabled={isReadOnly}
+                    bind:value={tagInput}
+                    onkeydown={handleTagKeydown}
+                    onblur={commitTagInput}
+                  />
+                </InputGroup.Root>
+              </Field.Field>
+
+              <Field.Field class="min-w-0">
+                <Field.FieldLabel
+                  for="write-description"
+                  class="text-xs font-medium text-muted-foreground"
+                >
+                  {i18n.t("write.description")}
+                </Field.FieldLabel>
+                <Input
+                  id="write-description"
+                  class="h-8 w-full bg-background text-xs"
+                  disabled={isReadOnly}
+                  bind:value={description}
+                />
+              </Field.Field>
+
+              <Field.Field class="min-w-0 sm:col-span-2">
+                <Field.FieldLabel
+                  for="write-cover-file"
+                  class="text-xs font-medium text-muted-foreground"
+                >
+                  {i18n.t("write.cover")}
+                </Field.FieldLabel>
+                <div class="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    class="h-8 flex-1 text-xs"
+                    disabled={uploadingCover || isReadOnly}
+                    onclick={() =>
+                      document.getElementById("write-cover-file")?.click()}
+                  >
+                    {#if uploadingCover}
+                      <Spinner data-icon="inline-start" />
+                    {:else}
+                      <ImageIcon data-icon="inline-start" />
+                    {/if}
+                    {i18n.t("write.chooseCover")}
+                  </Button>
+                  <input
+                    id="write-cover-file"
+                    type="file"
+                    accept="image/*"
+                    class="hidden"
+                    disabled={uploadingCover || isReadOnly}
+                    onchange={handleCoverFile}
+                  />
+                  {#if hasCover}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      class="h-8 text-xs text-muted-foreground hover:text-foreground"
+                      disabled={isReadOnly}
+                      onclick={handleRemoveCover}
+                    >
+                      {i18n.t("write.removeCover")}
+                    </Button>
+                  {/if}
+                </div>
+              </Field.Field>
+            </Field.FieldGroup>
+          </Field.FieldGroup>
         </div>
 
-        <div class="flex flex-wrap items-center gap-4 text-xs text-muted-foreground tabular-nums">
-          <span>{i18n.t("write.writingTime", { time: formatElapsed(writingSeconds) })}</span>
-          <label class="flex items-center gap-1.5">
-            {i18n.t("write.wordGoal")}
-            <input
-              type="number"
-              min="100"
-              step="100"
-              class="h-7 w-20 rounded-md border border-input bg-transparent px-2 text-xs text-foreground outline-none focus:border-ring disabled:opacity-50"
-              value={writingGoal}
-              disabled={isReadOnly}
-              oninput={handleGoalInput}
-            />
-          </label>
+        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[11px] text-muted-foreground tabular-nums">
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <span>{i18n.t("write.writingTime", { time: formatElapsed(writingSeconds) })}</span>
+            <Field.Field orientation="horizontal" class="w-auto items-center gap-1.5">
+              <Field.FieldLabel
+                for="write-word-goal"
+                class="text-[11px] font-normal text-muted-foreground"
+              >
+                {i18n.t("write.wordGoal")}
+              </Field.FieldLabel>
+              <Input
+                id="write-word-goal"
+                type="number"
+                min="100"
+                step="100"
+                class="h-6 w-20 bg-background px-2 text-[11px]"
+                value={writingGoal}
+                disabled={isReadOnly}
+                oninput={handleGoalInput}
+              />
+            </Field.Field>
+          </div>
           <span>{i18n.t("write.charGoal", { count: charCount, goal: writingGoal })}</span>
         </div>
 
         {#if readOnlyReason}
-          <p class="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-            {readOnlyReason}
-          </p>
+          <Alert.Root class="px-3 py-2">
+            <Alert.Description class="text-xs text-muted-foreground">
+              {readOnlyReason}
+            </Alert.Description>
+          </Alert.Root>
         {/if}
 
         {#if statusMessage}
-          <p
-            class={cn(
-              "text-xs",
-              statusIsError ? "text-destructive" : "text-muted-foreground"
-            )}
+          <Alert.Root
+            variant={statusIsError ? "destructive" : "default"}
+            class="px-3 py-2"
           >
-            {statusMessage}
-          </p>
+            <Alert.Description class="text-xs">
+              {statusMessage}
+            </Alert.Description>
+          </Alert.Root>
         {/if}
 
-        <Separator />
+        <Separator class="opacity-60" />
 
         {#if isReadOnly}
           <div class="prose-yomi min-h-[420px] flex-1 py-2">
@@ -1014,6 +1187,7 @@
             {@html previewHtml}
           </div>
         {/if}
+          </div>
         </div>
       </div>
     </main>
@@ -1056,6 +1230,82 @@
   </AlertDialog.Content>
 </AlertDialog.Root>
 
+<Dialog.Root bind:open={publicationDialogOpen}>
+  <Dialog.Content class="sm:max-w-md">
+    <Dialog.Header>
+      <Dialog.Title>{i18n.t("write.newPublication")}</Dialog.Title>
+      <Dialog.Description>{i18n.t("write.newPublicationHint")}</Dialog.Description>
+    </Dialog.Header>
+    <Field.FieldGroup class="gap-4 py-2">
+      <Field.Field data-invalid={publicationError !== null}>
+        <Field.FieldLabel
+          for="new-publication-url"
+          class="text-xs font-medium text-muted-foreground"
+        >
+          {i18n.t("write.publicationUrl")}
+        </Field.FieldLabel>
+        <Input
+          id="new-publication-url"
+          placeholder="https://example.com"
+          aria-invalid={publicationError !== null}
+          bind:value={newPublicationUrl}
+          disabled={creatingPublication}
+        />
+      </Field.Field>
+      <Field.Field data-invalid={publicationError !== null}>
+        <Field.FieldLabel
+          for="new-publication-name"
+          class="text-xs font-medium text-muted-foreground"
+        >
+          {i18n.t("write.publicationName")}
+        </Field.FieldLabel>
+        <Input
+          id="new-publication-name"
+          aria-invalid={publicationError !== null}
+          bind:value={newPublicationName}
+          disabled={creatingPublication}
+        />
+      </Field.Field>
+      <Field.Field>
+        <Field.FieldLabel
+          for="new-publication-description"
+          class="text-xs font-medium text-muted-foreground"
+        >
+          {i18n.t("write.publicationDescription")}
+        </Field.FieldLabel>
+        <Input
+          id="new-publication-description"
+          bind:value={newPublicationDescription}
+          disabled={creatingPublication}
+        />
+      </Field.Field>
+      {#if publicationError}
+        <Field.FieldError class="text-xs">{publicationError}</Field.FieldError>
+      {/if}
+    </Field.FieldGroup>
+    <Dialog.Footer>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={creatingPublication}
+        onclick={() => (publicationDialogOpen = false)}
+      >
+        {i18n.t("bookmark.cancel")}
+      </Button>
+      <Button
+        type="button"
+        disabled={creatingPublication}
+        onclick={() => void handleCreatePublication()}
+      >
+        {#if creatingPublication}
+          <Spinner data-icon="inline-start" />
+        {/if}
+        {i18n.t("write.createPublication")}
+      </Button>
+    </Dialog.Footer>
+  </Dialog.Content>
+</Dialog.Root>
+
 <Dialog.Root bind:open={historyOpen}>
   <Dialog.Content class="max-h-[80vh] overflow-y-auto sm:max-w-md">
     <Dialog.Header>
@@ -1063,7 +1313,13 @@
       <Dialog.Description>{i18n.t("write.historyDescription")}</Dialog.Description>
     </Dialog.Header>
     {#if versions.length === 0}
-      <p class="py-4 text-sm text-muted-foreground">{i18n.t("write.historyEmpty")}</p>
+      <Empty.Root class="border-0 p-4">
+        <Empty.Header class="gap-1">
+          <Empty.Description class="text-xs">
+            {i18n.t("write.historyEmpty")}
+          </Empty.Description>
+        </Empty.Header>
+      </Empty.Root>
     {:else}
       <ul class="flex max-h-80 flex-col divide-y divide-border overflow-y-auto">
         {#each versions as version (version.id)}

@@ -232,6 +232,16 @@ export function listPublications(authorDid: string): Promise<PublicationRecord[]
   return invoke<PublicationRecord[]>("publications_list", { authorDid });
 }
 
+export interface CreatePublicationInput {
+  url: string;
+  name: string;
+  description?: string | null;
+}
+
+export function createPublication(input: CreatePublicationInput): Promise<PublicationRecord> {
+  return invoke<PublicationRecord>("publications_create", { input });
+}
+
 export function subscribePublication(publicationUri: string): Promise<PublishDocumentResult> {
   return invoke<PublishDocumentResult>("publications_subscribe", { publicationUri });
 }

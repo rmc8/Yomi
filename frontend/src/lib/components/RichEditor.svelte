@@ -10,6 +10,8 @@
   import { cn } from "#lib/utils";
   import { i18n } from "#lib/i18n.svelte";
   import { Button } from "#lib/components/ui/button";
+  import * as InputGroup from "#lib/components/ui/input-group";
+  import * as NativeSelect from "#lib/components/ui/native-select";
   import Heading1Icon from "@lucide/svelte/icons/heading-1";
   import Heading2Icon from "@lucide/svelte/icons/heading-2";
   import Heading3Icon from "@lucide/svelte/icons/heading-3";
@@ -476,41 +478,44 @@
   {#if isActive("codeBlock")}
     <div class="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
       <label for="rich-editor-code-lang">{i18n.t("editor.codeLanguage")}</label>
-      <select
-        id="rich-editor-code-lang"
-        class="h-6 rounded border border-input bg-transparent px-1 text-[11px] text-foreground outline-none focus:border-ring"
+      <NativeSelect.Root
+        class="[&_select]:h-6 [&_select]:pl-1.5 [&_select]:pr-7 [&_select]:text-[11px]"
         value={currentCodeLanguage()}
         onchange={setCodeLanguage}
       >
         {#each CODE_LANGUAGES as lang (lang)}
-          <option value={lang}>{lang || i18n.t("editor.codeLanguageAuto")}</option>
+          <NativeSelect.Option value={lang}>
+            {lang || i18n.t("editor.codeLanguageAuto")}
+          </NativeSelect.Option>
         {/each}
-      </select>
+      </NativeSelect.Root>
     </div>
   {/if}
 
   {#if isActive("table")}
-    <div class="mb-2 flex flex-wrap items-center gap-1 rounded-md border border-border bg-muted/40 px-1.5 py-1 text-[11px]">
-      <button type="button" class="rounded px-1.5 py-0.5 hover:bg-accent" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().addColumnBefore().run()); }}>{i18n.t("table.addColumnBefore")}</button>
-      <button type="button" class="rounded px-1.5 py-0.5 hover:bg-accent" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().addColumnAfter().run()); }}>{i18n.t("table.addColumnAfter")}</button>
-      <button type="button" class="rounded px-1.5 py-0.5 hover:bg-accent" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().deleteColumn().run()); }}>{i18n.t("table.deleteColumn")}</button>
-      <button type="button" class="rounded px-1.5 py-0.5 hover:bg-accent" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().addRowBefore().run()); }}>{i18n.t("table.addRowBefore")}</button>
-      <button type="button" class="rounded px-1.5 py-0.5 hover:bg-accent" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().addRowAfter().run()); }}>{i18n.t("table.addRowAfter")}</button>
-      <button type="button" class="rounded px-1.5 py-0.5 hover:bg-accent" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().deleteRow().run()); }}>{i18n.t("table.deleteRow")}</button>
-      <button type="button" class="rounded px-1.5 py-0.5 text-destructive hover:bg-accent" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().deleteTable().run()); }}>{i18n.t("table.delete")}</button>
+    <div class="mb-2 flex flex-wrap items-center gap-0.5 rounded-md border border-border bg-muted/40 p-1">
+      <Button type="button" variant="ghost" size="sm" class="h-6 px-1.5 text-[11px]" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().addColumnBefore().run()); }}>{i18n.t("table.addColumnBefore")}</Button>
+      <Button type="button" variant="ghost" size="sm" class="h-6 px-1.5 text-[11px]" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().addColumnAfter().run()); }}>{i18n.t("table.addColumnAfter")}</Button>
+      <Button type="button" variant="ghost" size="sm" class="h-6 px-1.5 text-[11px]" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().deleteColumn().run()); }}>{i18n.t("table.deleteColumn")}</Button>
+      <Button type="button" variant="ghost" size="sm" class="h-6 px-1.5 text-[11px]" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().addRowBefore().run()); }}>{i18n.t("table.addRowBefore")}</Button>
+      <Button type="button" variant="ghost" size="sm" class="h-6 px-1.5 text-[11px]" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().addRowAfter().run()); }}>{i18n.t("table.addRowAfter")}</Button>
+      <Button type="button" variant="ghost" size="sm" class="h-6 px-1.5 text-[11px]" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().deleteRow().run()); }}>{i18n.t("table.deleteRow")}</Button>
+      <Button type="button" variant="ghost" size="sm" class="h-6 px-1.5 text-[11px] text-destructive" onmousedown={(e) => { e.preventDefault(); run((ed) => ed.chain().focus().deleteTable().run()); }}>{i18n.t("table.delete")}</Button>
     </div>
   {/if}
 
   {#if !value.trim()}
-    <div class="pointer-events-none absolute inset-x-0 top-14 flex flex-col items-center gap-3 px-4 text-center">
-      <p class="text-sm text-muted-foreground">{i18n.t("editor.bodyPlaceholder")}</p>
-      <div class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-muted-foreground/80">
+    <div class="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-start gap-3 pt-1">
+      <p class="font-editorial text-2xl leading-tight text-foreground/30 md:text-[1.75rem]">
+        {i18n.t("editor.emptyTitle")}
+      </p>
+      <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted-foreground/90">
         <span class="inline-flex items-center gap-1.5">
-          <kbd class="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted px-1.5 font-mono text-[11px] text-foreground">/</kbd>
+          <kbd class="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-background px-1.5 font-mono text-[11px] text-foreground shadow-[0_1px_0_var(--border)]">/</kbd>
           {i18n.t("editor.hintSlash")}
         </span>
         <span class="inline-flex items-center gap-1.5">
-          <ImageIcon class="size-4" />
+          <ImageIcon class="size-3.5" />
           {i18n.t("editor.hintDrop")}
         </span>
       </div>
@@ -530,7 +535,7 @@
   {#if urlPrompt}
     <form
       bind:this={urlForm}
-      class="absolute z-50 flex w-80 items-center gap-1.5 rounded-lg border border-border bg-popover p-2 text-popover-foreground shadow-lg"
+      class="absolute z-50 w-80 rounded-lg text-popover-foreground"
       style="top: {slashPos.top}px; left: {slashPos.left}px;{slashAbove ? ' transform: translateY(-100%);' : ''}"
       onsubmit={submitUrlPrompt}
       onfocusout={(event) => {
@@ -538,27 +543,45 @@
         if (!next || !urlForm?.contains(next)) closeUrlPrompt();
       }}
     >
-      <input
-        bind:this={urlInput}
-        bind:value={urlPrompt.value}
-        type="text"
-        inputmode="url"
-        autocapitalize="none"
-        autocorrect="off"
-        autocomplete="off"
-        spellcheck={false}
-        class="h-7 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-ring"
-        placeholder={urlPrompt.kind === "image" ? i18n.t("editor.urlImage") : urlPrompt.kind === "card" ? i18n.t("editor.urlCard") : i18n.t("editor.urlLink")}
-        aria-label={urlPrompt.kind === "image" ? i18n.t("editor.urlImage") : urlPrompt.kind === "card" ? i18n.t("editor.urlCard") : i18n.t("editor.urlLink")}
-        onkeydown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            cancelUrlPrompt();
-          }
-        }}
-      />
-      <Button type="submit" size="xs" disabled={!urlPrompt.value.trim()}>{i18n.t("editor.insert")}</Button>
-      <Button type="button" variant="ghost" size="xs" onclick={cancelUrlPrompt}>{i18n.t("editor.cancel")}</Button>
+      <InputGroup.Root class="h-8 bg-popover shadow-lg">
+        <InputGroup.Input
+          bind:ref={urlInput}
+          bind:value={urlPrompt.value}
+          type="text"
+          inputmode="url"
+          autocapitalize="none"
+          autocorrect="off"
+          autocomplete="off"
+          spellcheck={false}
+          class="h-8 min-w-0 text-xs"
+          placeholder={urlPrompt.kind === "image" ? i18n.t("editor.urlImage") : urlPrompt.kind === "card" ? i18n.t("editor.urlCard") : i18n.t("editor.urlLink")}
+          aria-label={urlPrompt.kind === "image" ? i18n.t("editor.urlImage") : urlPrompt.kind === "card" ? i18n.t("editor.urlCard") : i18n.t("editor.urlLink")}
+          onkeydown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              cancelUrlPrompt();
+            }
+          }}
+        />
+        <InputGroup.Addon align="inline-end" class="gap-1 pr-1">
+          <InputGroup.Button
+            type="submit"
+            variant="default"
+            size="xs"
+            disabled={!urlPrompt.value.trim()}
+          >
+            {i18n.t("editor.insert")}
+          </InputGroup.Button>
+          <InputGroup.Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onclick={cancelUrlPrompt}
+          >
+            {i18n.t("editor.cancel")}
+          </InputGroup.Button>
+        </InputGroup.Addon>
+      </InputGroup.Root>
     </form>
   {/if}
 
