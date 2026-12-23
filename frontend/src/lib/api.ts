@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ActorSearchResult, DocumentFilter, DocumentRecord } from "./types";
+import type {
+  AccountSummary,
+  ActorSearchResult,
+  DocumentFilter,
+  DocumentRecord
+} from "./types";
 
 export function listDocuments(filter?: DocumentFilter): Promise<DocumentRecord[]> {
   return invoke<DocumentRecord[]>("documents_list", { filter: filter ?? null });
@@ -47,4 +52,16 @@ export function fetchDiscover(limit = 200): Promise<number> {
 
 export function discoverSearch(query: string, limit = 30): Promise<number> {
   return invoke<number>("discover_search", { query, limit });
+}
+
+export function loginAppPassword(handle: string, password: string): Promise<AccountSummary> {
+  return invoke<AccountSummary>("auth_login_app_password", { handle, password });
+}
+
+export function listAccounts(): Promise<AccountSummary[]> {
+  return invoke<AccountSummary[]>("accounts_list");
+}
+
+export function logoutAccount(did: string): Promise<void> {
+  return invoke<void>("auth_logout", { did });
 }

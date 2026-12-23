@@ -34,3 +34,11 @@ export interface ActorSearchResult {
   display_name: string | null;
   avatar: string | null;
 }
+
+export interface AccountSummary {
+  did: string;
+  handle: string;
+  pds_url: string;
+  auth_type: string;
+  is_active: boolean;
+}

@@ -30,7 +30,10 @@
     fetchDiscover,
     fetchReader,
     getDocument,
+    listAccounts,
     listDocuments,
+    loginAppPassword,
+    logoutAccount,
     randomDocument,
     searchActors,
     searchDocuments,
@@ -39,7 +42,12 @@
     setScrollPosition,
     syncActor
   } from "$lib/api";
-  import type { ActorSearchResult, DocumentFilter, DocumentRecord } from "$lib/types";
+  import type {
+    AccountSummary,
+    ActorSearchResult,
+    DocumentFilter,
+    DocumentRecord
+  } from "$lib/types";
 
   const SUPPORTED_LANGS = new Set(["ja", "en", "ko", "es", "pt", "fr", "de"]);
   const DISCOVER_CATEGORIES = [
@@ -87,6 +95,12 @@
   let fetchingDiscover = $state(false);
   let discoverNotice = $state<string | null>(null);
   let extractingReader = $state(false);
+  let accountDialogOpen = $state(false);
+  let accounts = $state<AccountSummary[]>([]);
+  let loginHandle = $state("");
+  let loginPassword = $state("");
+  let loggingIn = $state(false);
+  let authStatus = $state<string | null>(null);
   let readerPane: HTMLElement | undefined = $state();
   let scrollProgress = $state(0);
   let scrollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -104,6 +118,10 @@
 
   const langLabel = $derived(
     LANG_OPTIONS.find((opt) => opt.value === langFilter)?.label ?? "すべての言語"
+  );
+
+  const activeAccount = $derived(
+    accounts.find((a) => a.is_active) ?? accounts[0] ?? null
   );
 
   const selectedDoc = $derived(
@@ -383,8 +401,45 @@
     return finalHtml;
   }
 
+  async function refreshAccounts() {
+    try {
+      accounts = await listAccounts();
+    } catch {
+      accounts = [];
+    }
+  }
+
+  async function handleLogin() {
+    const h = loginHandle.trim();
+    const p = loginPassword.trim();
+    if (!h || !p) return;
+    loggingIn = true;
+    authStatus = null;
+    try {
+      const account = await loginAppPassword(h, p);
+      loginPassword = "";
+      authStatus = `@${account.handle} でログインしました`;
+      await refreshAccounts();
+    } catch (err) {
+      authStatus = `ログインに失敗しました: ${String(err)}`;
+    } finally {
+      loggingIn = false;
+    }
+  }
+
+  async function handleLogout(did: string) {
+    try {
+      await logoutAccount(did);
+      authStatus = "ログアウトしました";
+      await refreshAccounts();
+    } catch (err) {
+      authStatus = `ログアウトに失敗しました: ${String(err)}`;
+    }
+  }
+
   onMount(() => {
     void refreshList();
+    void refreshAccounts();
   });
 </script>
 
@@ -621,6 +676,16 @@
           <ShuffleIcon data-icon="inline-start" />
           ランダムに1本
         </Button>
+        <Button
+          variant={activeAccount ? "secondary" : "default"}
+          size="sm"
+          onclick={() => {
+            authStatus = null;
+            accountDialogOpen = true;
+          }}
+        >
+          {activeAccount ? `@${activeAccount.handle}` : "ログイン"}
+        </Button>
       </div>
     </header>
 
@@ -818,6 +883,71 @@
     </AlertDialog.Footer>
   </AlertDialog.Content>
 </AlertDialog.Root>
+
+<Dialog.Root bind:open={accountDialogOpen}>
+  <Dialog.Content>
+    <Dialog.Header>
+      <Dialog.Title>アカウント</Dialog.Title>
+      <Dialog.Description>
+        AT Protocol の App Password でログインします。トークンは OS キーチェーンに保存されます。
+      </Dialog.Description>
+    </Dialog.Header>
+
+    {#if accounts.length > 0}
+      <ul class="flex flex-col divide-y divide-border rounded-md border border-border">
+        {#each accounts as acc (acc.did)}
+          <li class="flex items-center justify-between gap-3 px-3 py-2">
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm font-medium">@{acc.handle}</p>
+              <p class="truncate text-xs text-muted-foreground">{acc.did}</p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onclick={() => void handleLogout(acc.did)}
+            >
+              ログアウト
+            </Button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+
+    <form
+      class="flex flex-col gap-3"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void handleLogin();
+      }}
+    >
+      <Input
+        placeholder="handle (例: k.rmc-8.com)"
+        autocapitalize="none"
+        autocorrect="off"
+        autocomplete="off"
+        spellcheck={false}
+        bind:value={loginHandle}
+      />
+      <Input
+        type="password"
+        placeholder="App Password (xxxx-xxxx-xxxx-xxxx)"
+        bind:value={loginPassword}
+      />
+      {#if authStatus}
+        <p class="text-sm text-muted-foreground">{authStatus}</p>
+      {/if}
+      <Dialog.Footer>
+        <Button type="button" variant="outline" onclick={() => (accountDialogOpen = false)}>
+          閉じる
+        </Button>
+        <Button type="submit" disabled={loggingIn}>
+          {loggingIn ? "ログイン中..." : "ログイン"}
+        </Button>
+      </Dialog.Footer>
+    </form>
+  </Dialog.Content>
+</Dialog.Root>
 
 <Dialog.Root bind:open={syncDialogOpen}>
   <Dialog.Content>
