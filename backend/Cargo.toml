@@ -1,8 +1,11 @@
 [package]
 name = "yomi"
 version = "0.1.0"
-description = "Standard.site viewer & editor"
-authors = []
+description = "Yomi, a desktop reader and editor for Standard.site on the AT Protocol"
+authors = ["k.rmc-8.com"]
+license = "GPL-3.0-or-later"
+homepage = "https://github.com/rmc8/Yomi"
+repository = "https://github.com/rmc8/Yomi"
 edition = "2021"
 
 [lib]

@@ -2,6 +2,14 @@
   "name": "yomi",
   "version": "0.1.0",
   "private": true,
+  "description": "Yomi, a desktop reader and editor for Standard.site on the AT Protocol",
+  "author": "k.rmc-8.com",
+  "license": "GPL-3.0-or-later",
+  "homepage": "https://github.com/rmc8/Yomi",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rmc8/Yomi.git"
+  },
   "scripts": {
     "dev": "pnpm --dir frontend dev",
     "build": "pnpm --dir frontend build",
