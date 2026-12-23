@@ -29,7 +29,7 @@
   import PrinterIcon from "@lucide/svelte/icons/printer";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import { i18n, LOCALE_OPTIONS, type Locale } from "$lib/i18n.svelte";
-  import { themeStore, type FontSizeMode, type ThemeMode } from "$lib/theme.svelte";
+  import { themeStore, type ThemeMode } from "$lib/theme.svelte";
   import {
     discoverSearch,
     fetchDiscover,
@@ -1184,17 +1184,20 @@
       </div>
 
       <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">文字サイズ</span>
-        <Tabs.Root
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-muted-foreground">文字サイズ</span>
+          <span class="text-xs text-muted-foreground tabular-nums">{themeStore.fontSize}px</span>
+        </div>
+        <input
+          type="range"
+          min="14"
+          max="24"
+          step="1"
           value={themeStore.fontSize}
-          onValueChange={(v) => themeStore.setFontSize(v as FontSizeMode)}
-        >
-          <Tabs.List class="grid w-full grid-cols-3">
-            <Tabs.Trigger value="sm">小</Tabs.Trigger>
-            <Tabs.Trigger value="md">標準</Tabs.Trigger>
-            <Tabs.Trigger value="lg">大</Tabs.Trigger>
-          </Tabs.List>
-        </Tabs.Root>
+          aria-label="文字サイズ"
+          class="h-2 w-full cursor-pointer accent-primary"
+          oninput={(e) => themeStore.setFontSize(Number(e.currentTarget.value))}
+        />
       </div>
 
       <div class="flex flex-col gap-2">

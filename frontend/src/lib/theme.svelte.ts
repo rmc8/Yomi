@@ -1,16 +1,12 @@
 import { browser } from "$app/environment";
 
 export type ThemeMode = "system" | "light" | "dark";
-export type FontSizeMode = "sm" | "md" | "lg";
 
 const STORAGE_KEY = "yomi-theme";
 const FONT_SIZE_KEY = "yomi-font-size";
-
-const FONT_SIZE_PX: Record<FontSizeMode, string> = {
-  sm: "16px",
-  md: "18px",
-  lg: "20px"
-};
+const DEFAULT_FONT_SIZE = 18;
+const MIN_FONT_SIZE = 14;
+const MAX_FONT_SIZE = 24;
 
 function readInitialTheme(): ThemeMode {
   if (!browser) return "system";
@@ -21,13 +17,13 @@ function readInitialTheme(): ThemeMode {
   return "system";
 }
 
-function readInitialFontSize(): FontSizeMode {
-  if (!browser) return "md";
-  const saved = localStorage.getItem(FONT_SIZE_KEY);
-  if (saved === "sm" || saved === "md" || saved === "lg") {
+function readInitialFontSize(): number {
+  if (!browser) return DEFAULT_FONT_SIZE;
+  const saved = Number(localStorage.getItem(FONT_SIZE_KEY));
+  if (Number.isFinite(saved) && saved >= MIN_FONT_SIZE && saved <= MAX_FONT_SIZE) {
     return saved;
   }
-  return "md";
+  return DEFAULT_FONT_SIZE;
 }
 
 function applyTheme(mode: ThemeMode) {
@@ -37,14 +33,14 @@ function applyTheme(mode: ThemeMode) {
   document.documentElement.classList.toggle("dark", isDark);
 }
 
-function applyFontSize(size: FontSizeMode) {
+function applyFontSize(size: number) {
   if (!browser) return;
-  document.documentElement.style.setProperty("--yomi-font-size", FONT_SIZE_PX[size]);
+  document.documentElement.style.setProperty("--yomi-font-size", `${size}px`);
 }
 
 class ThemeStore {
   mode = $state<ThemeMode>(readInitialTheme());
-  fontSize = $state<FontSizeMode>(readInitialFontSize());
+  fontSize = $state<number>(readInitialFontSize());
 
   init() {
     if (!browser) return;
@@ -64,11 +60,12 @@ class ThemeStore {
     }
   }
 
-  setFontSize(next: FontSizeMode) {
-    this.fontSize = next;
+  setFontSize(next: number) {
+    const clamped = Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, Math.round(next)));
+    this.fontSize = clamped;
     if (browser) {
-      localStorage.setItem(FONT_SIZE_KEY, next);
-      applyFontSize(next);
+      localStorage.setItem(FONT_SIZE_KEY, String(clamped));
+      applyFontSize(clamped);
     }
   }
 
