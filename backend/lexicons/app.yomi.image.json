@@ -1,0 +1,26 @@
+{
+  "lexicon": 1,
+  "id": "app.yomi.image",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "Companion record that references an inline article image blob so the PDS retains and serves it publicly.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["image", "createdAt"],
+        "properties": {
+          "image": {
+            "type": "blob",
+            "accept": ["image/*"],
+            "maxSize": 5242880
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

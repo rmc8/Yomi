@@ -2,10 +2,13 @@
   import { onMount } from "svelte";
   import { marked } from "marked";
   import DOMPurify from "dompurify";
+  import { i18n } from "$lib/i18n.svelte";
   import { cn } from "$lib/utils";
   import { Button } from "$lib/components/ui/button";
   import { Input } from "$lib/components/ui/input";
   import { Separator } from "$lib/components/ui/separator";
+  import * as AlertDialog from "$lib/components/ui/alert-dialog";
+  import * as Dialog from "$lib/components/ui/dialog";
   import * as Select from "$lib/components/ui/select";
   import * as Tabs from "$lib/components/ui/tabs";
   import MarkdownEditor from "$lib/components/MarkdownEditor.svelte";
@@ -23,24 +26,36 @@
     listAccounts,
     listDocuments,
     listDrafts,
+    listDraftVersions,
     listPublications,
     publishDocument,
+    restoreDraftVersion,
     saveDraft,
     syncActor,
-    updateDocument
+    updateDocument,
+    uploadCover,
+    uploadImage
   } from "$lib/api";
   import type { PublicationRecord } from "$lib/api";
-  import type { AccountSummary, DocumentRecord, DraftRecord } from "$lib/types";
+  import type { AccountSummary, DocumentRecord, DraftRecord, DraftVersion } from "$lib/types";
 
   let drafts = $state<DraftRecord[]>([]);
   let publishedDocs = $state<DocumentRecord[]>([]);
   let publications = $state<PublicationRecord[]>([]);
   let selectedPublicationUri = $state<string>("all");
+  let publishPublicationUri = $state<string>("");
   let accounts = $state<AccountSummary[]>([]);
   let sidebarTab = $state<"drafts" | "published">("drafts");
   let selectedId = $state<string | null>(null);
   let editingRemoteUri = $state<string | null>(null);
   let coverImageUrl = $state<string | null>(null);
+  let coverBlob = $state<unknown | null>(null);
+  let coverPreviewUrl = $state<string | null>(null);
+  let coverRemoving = $state(false);
+  let uploadingCover = $state(false);
+  let description = $state("");
+  let scheduledAt = $state("");
+  let readOnlyReason = $state<string | null>(null);
   let title = $state("");
   let slug = $state("");
   let tagsInput = $state("");
@@ -49,6 +64,12 @@
   let saving = $state(false);
   let publishing = $state(false);
   let statusMessage = $state<string | null>(null);
+  let statusIsError = $state(false);
+  let versions = $state<DraftVersion[]>([]);
+  let historyOpen = $state(false);
+  let checklistOpen = $state(false);
+  let writingSeconds = $state(0);
+  let writingGoal = $state(1000);
 
   const activeAccountDid = $derived(
     (accounts.find((a) => a.is_active) ?? accounts[0])?.did ?? "local"
@@ -62,8 +83,9 @@
 
   const selectedPublicationLabel = $derived(
     selectedPublicationUri === "all"
-      ? "すべての Publication"
-      : (publications.find((p) => p.uri === selectedPublicationUri)?.name ?? "Publication")
+      ? i18n.t("write.allPublications")
+      : (publications.find((p) => p.uri === selectedPublicationUri)?.name ??
+          i18n.t("write.publication"))
   );
 
   const previewHtml = $derived(
@@ -71,6 +93,38 @@
   );
 
   const charCount = $derived(body.length);
+  const isReadOnly = $derived(readOnlyReason !== null);
+  const publishPublicationLabel = $derived(
+    publications.find((p) => p.uri === publishPublicationUri)?.name ??
+      (publishPublicationUri ? i18n.t("write.publication") : i18n.t("write.selectPublication"))
+  );
+  const displayedCoverUrl = $derived(
+    coverPreviewUrl ?? (coverRemoving ? null : coverImageUrl)
+  );
+  const checklist = $derived([
+    { label: i18n.t("write.checkTitle"), ok: title.trim().length > 0, required: true },
+    { label: i18n.t("write.checkBody"), ok: body.trim().length > 0, required: true },
+    {
+      label: i18n.t("write.checkSite"),
+      ok: editingRemoteUri !== null || publishPublicationUri.length > 0,
+      required: true
+    },
+    {
+      label: i18n.t("write.checkDescription"),
+      ok: description.trim().length > 0,
+      required: false
+    },
+    { label: i18n.t("write.checkTags"), ok: tagsInput.trim().length > 0, required: false },
+    { label: i18n.t("write.checkSchedule"), ok: true, required: false }
+  ]);
+  const canPublish = $derived(
+    checklist.filter((item) => item.required).every((item) => item.ok)
+  );
+
+  function setStatus(message: string | null, isError = false) {
+    statusMessage = message;
+    statusIsError = isError;
+  }
 
   async function refreshDrafts() {
     try {
@@ -80,42 +134,85 @@
     }
   }
 
+  async function loadPublishedCache() {
+    publications = await listPublications(activeAccountDid);
+    if (!publishPublicationUri && publications.length > 0) {
+      publishPublicationUri = publications[0]?.uri ?? "";
+    }
+    publishedDocs = await listDocuments({
+      scope: "all",
+      author_did: activeAccountDid,
+      include_future: true,
+      limit: 200
+    });
+  }
+
   async function refreshPublished(syncRemote = false) {
     if (activeAccountDid === "local") {
       publishedDocs = [];
       return;
     }
     try {
+      await loadPublishedCache();
       if (syncRemote) {
-        await syncActor(activeAccountDid);
+        void syncActor(activeAccountDid)
+          .then(() => loadPublishedCache())
+          .catch((err) => {
+            statusMessage = formatError(err);
+          });
       }
-      publications = await listPublications(activeAccountDid);
-      publishedDocs = await listDocuments({
-        scope: "all",
-        author_did: activeAccountDid,
-        include_future: true,
-        limit: 200
-      });
     } catch (err) {
       statusMessage = formatError(err);
     }
+  }
+
+  function resetCoverState() {
+    if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl);
+    coverBlob = null;
+    coverPreviewUrl = null;
+    coverRemoving = false;
   }
 
   function startNewDraft() {
     selectedId = null;
     editingRemoteUri = null;
     coverImageUrl = null;
+    resetCoverState();
+    readOnlyReason = null;
+    description = "";
+    scheduledAt = "";
     title = "";
     slug = "";
     tagsInput = "";
-    body = "";
-    statusMessage = null;
+    setStatus(null);
+  }
+
+  function toLocalDatetimeInput(iso: string | null): string {
+    if (!iso) return "";
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return "";
+    const offset = date.getTimezoneOffset() * 60_000;
+    return new Date(date.getTime() - offset).toISOString().slice(0, 16);
   }
 
   function openDraft(draft: DraftRecord) {
     selectedId = draft.id;
     editingRemoteUri = null;
     coverImageUrl = null;
+    resetCoverState();
+    readOnlyReason = null;
+    description = draft.description ?? "";
+    scheduledAt = toLocalDatetimeInput(draft.scheduled_at);
+    if (draft.target_site_ref) {
+      publishPublicationUri = draft.target_site_ref;
+    }
+    if (draft.cover_image_json) {
+      try {
+        coverBlob = JSON.parse(draft.cover_image_json);
+      } catch {
+        coverBlob = null;
+      }
+    }
     title = draft.title;
     slug = draft.slug ?? "";
     body = draft.body_markdown;
@@ -125,16 +222,26 @@
     } catch {
       tagsInput = "";
     }
-    statusMessage = null;
+    setStatus(null);
   }
 
   async function openPublished(doc: DocumentRecord) {
-    statusMessage = "読み込み中...";
+    setStatus(i18n.t("write.loading"));
     try {
       const full = await getDocument(doc.uri);
       selectedId = null;
       editingRemoteUri = full.uri;
       coverImageUrl = full.cover_image_url ?? null;
+      resetCoverState();
+      readOnlyReason =
+        full.content_type && full.content_type !== "at.markpub.markdown"
+          ? i18n.t("write.unsupportedContent", { type: full.content_type })
+          : null;
+      description = full.description ?? "";
+      scheduledAt = "";
+      if (full.site_ref.startsWith("at://")) {
+        publishPublicationUri = full.site_ref;
+      }
       title = full.title;
       if (full.canonical_url) {
         try {
@@ -153,15 +260,74 @@
       } catch {
         tagsInput = "";
       }
-      statusMessage = null;
+      setStatus(null);
     } catch (err) {
-      statusMessage = formatError(err);
+      setStatus(formatError(err), true);
     }
   }
 
+  async function handleCoverFile(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setStatus(i18n.t("write.selectImage"), true);
+      return;
+    }
+    uploadingCover = true;
+    setStatus(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const blob = await uploadCover(Array.from(new Uint8Array(buffer)), file.type);
+      if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl);
+      coverBlob = blob;
+      coverPreviewUrl = URL.createObjectURL(file);
+      coverRemoving = false;
+    } catch (err) {
+      setStatus(
+        i18n.t("write.coverUploadFailed", { error: formatError(err) }),
+        true
+      );
+    } finally {
+      uploadingCover = false;
+    }
+  }
+
+  async function handleUploadImage(file: File): Promise<string> {
+    if (!file.type.startsWith("image/")) {
+      setStatus(i18n.t("write.imageInvalid"), true);
+      throw new Error("invalid image");
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setStatus(i18n.t("write.imageTooLarge"), true);
+      throw new Error("image too large");
+    }
+    try {
+      const buffer = await file.arrayBuffer();
+      const uploaded = await uploadImage(Array.from(new Uint8Array(buffer)), file.type);
+      setStatus(null);
+      return uploaded.url;
+    } catch (err) {
+      setStatus(
+        i18n.t("write.imageUploadFailed", { error: formatError(err) }),
+        true
+      );
+      throw err;
+    }
+  }
+
+  function handleRemoveCover() {
+    if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl);
+    coverBlob = null;
+    coverPreviewUrl = null;
+    coverRemoving = Boolean(coverImageUrl);
+  }
+
   async function handleSave() {
+    if (isReadOnly) return;
     saving = true;
-    statusMessage = null;
+    setStatus(null);
     try {
       const tags = tagsInput
         .split(",")
@@ -170,17 +336,21 @@
       const saved = await saveDraft({
         id: selectedId,
         account_did: activeAccountDid,
-        title: title.trim() || "無題の下書き",
+        target_site_ref: publishPublicationUri || null,
+        title: title.trim() || i18n.t("write.untitledDraft"),
         slug: slug.trim() || null,
         body_markdown: body,
-        tags_json: tags.length > 0 ? JSON.stringify(tags) : null
+        tags_json: tags.length > 0 ? JSON.stringify(tags) : null,
+        description: description.trim() || null,
+        cover_image_json: coverBlob ? JSON.stringify(coverBlob) : null,
+        scheduled_at: scheduledAt ? new Date(scheduledAt).toISOString() : null
       });
       selectedId = saved.id;
       title = saved.title;
-      statusMessage = "下書きを保存しました";
+      setStatus(i18n.t("write.draftSaved"));
       await refreshDrafts();
     } catch (err) {
-      statusMessage = formatError(err);
+      setStatus(formatError(err), true);
     } finally {
       saving = false;
     }
@@ -191,10 +361,10 @@
       try {
         await deleteRemoteDocument(editingRemoteUri);
         startNewDraft();
-        statusMessage = "PDS から記事を削除しました";
+        setStatus(i18n.t("write.deletedRemote"));
         await refreshPublished();
       } catch (err) {
-        statusMessage = `削除に失敗しました: ${formatError(err)}`;
+        setStatus(i18n.t("write.deleteFailed", { error: formatError(err) }), true);
       }
       return;
     }
@@ -202,21 +372,83 @@
     try {
       await deleteDraft(selectedId);
       startNewDraft();
-      statusMessage = "下書きを削除しました";
+      setStatus(i18n.t("write.draftDeleted"));
       await refreshDrafts();
     } catch (err) {
-      statusMessage = formatError(err);
+      setStatus(formatError(err), true);
+    }
+  }
+
+  function requestPublish() {
+    if (isReadOnly) {
+      setStatus(readOnlyReason ?? i18n.t("write.readOnly"), true);
+      return;
+    }
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle || !body.trim()) {
+      setStatus(i18n.t("write.titleBodyRequired"), true);
+      return;
+    }
+    if (!editingRemoteUri && !publishPublicationUri) {
+      setStatus(i18n.t("write.siteRequired"), true);
+      return;
+    }
+    checklistOpen = true;
+  }
+
+  async function openHistory() {
+    if (!selectedId) return;
+    try {
+      versions = await listDraftVersions(selectedId);
+      historyOpen = true;
+    } catch (err) {
+      setStatus(formatError(err), true);
+    }
+  }
+
+  async function handleRestoreVersion(versionId: string) {
+    try {
+      const restored = await restoreDraftVersion(versionId);
+      openDraft(restored);
+      historyOpen = false;
+      setStatus(i18n.t("write.draftRestored"));
+      await refreshDrafts();
+    } catch (err) {
+      setStatus(i18n.t("write.restoreFailed", { error: formatError(err) }), true);
+    }
+  }
+
+  function handleKeydown(event: KeyboardEvent) {
+    if (!(event.metaKey || event.ctrlKey)) return;
+    const key = event.key.toLowerCase();
+    if (key === "s") {
+      event.preventDefault();
+      if (!isReadOnly && !saving) void handleSave();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (!isReadOnly && !publishing) requestPublish();
+    }
+  }
+
+  function formatElapsed(total: number): string {
+    const minutes = Math.floor(total / 60);
+    const seconds = total % 60;
+    return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  }
+
+  function handleGoalInput(event: Event) {
+    const value = Number((event.currentTarget as HTMLInputElement).value);
+    if (Number.isFinite(value) && value >= 100) {
+      writingGoal = Math.round(value);
+      localStorage.setItem("yomi-writing-goal", String(writingGoal));
     }
   }
 
   async function handlePublish() {
-    const trimmedTitle = title.trim();
-    if (!trimmedTitle || !body.trim()) {
-      statusMessage = "タイトルと本文を入力してください";
-      return;
-    }
+    checklistOpen = false;
     publishing = true;
-    statusMessage = null;
+    setStatus(null);
+    const trimmedTitle = title.trim();
     try {
       const tags = tagsInput
         .split(",")
@@ -224,23 +456,28 @@
         .filter(Boolean);
       const payload = {
         title: trimmedTitle,
-        slug: slug.trim() || null,
+        slug: slug.trim(),
         body_markdown: body,
         tags,
-        site_uri: selectedPublicationUri === "all" ? null : selectedPublicationUri
+        site_uri: publishPublicationUri || null,
+        description: description.trim(),
+        scheduled_at: scheduledAt ? new Date(scheduledAt).toISOString() : null,
+        cover_image: coverBlob,
+        remove_cover_image: coverRemoving
       };
       if (editingRemoteUri) {
         const res = await updateDocument(editingRemoteUri, payload);
-        statusMessage = `PDS の記事を更新しました: ${res.uri}`;
+        setStatus(i18n.t("write.updatedRemote", { uri: res.uri }));
         await refreshPublished();
       } else {
         const res = await publishDocument(payload);
         editingRemoteUri = res.uri;
-        statusMessage = `PDS に公開しました: ${res.uri}`;
+        setStatus(i18n.t("write.publishedRemote", { uri: res.uri }));
         await refreshPublished();
       }
     } catch (err) {
-      statusMessage = `${editingRemoteUri ? "更新" : "公開"}に失敗しました: ${formatError(err)}`;
+      const key = editingRemoteUri ? "write.updateFailed" : "write.publishFailed";
+      setStatus(i18n.t(key, { error: formatError(err) }), true);
     } finally {
       publishing = false;
     }
@@ -249,7 +486,7 @@
   function formatDate(iso: string): string {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleDateString("ja-JP", {
+    return d.toLocaleDateString(i18n.locale, {
       month: "2-digit",
       day: "2-digit",
       hour: "2-digit",
@@ -265,48 +502,72 @@
     }
     await Promise.all([refreshDrafts(), refreshPublished(true)]);
   });
+
+  onMount(() => {
+    const savedGoal = Number(localStorage.getItem("yomi-writing-goal"));
+    if (Number.isFinite(savedGoal) && savedGoal >= 100) {
+      writingGoal = savedGoal;
+    }
+    const timer = setInterval(() => {
+      writingSeconds += 1;
+    }, 1000);
+    return () => clearInterval(timer);
+  });
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 <div class="flex h-screen flex-col overflow-hidden bg-background text-foreground">
   <header class="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border px-6">
     <div class="flex items-center gap-3">
       <Button variant="ghost" size="sm" href="/">
         <ArrowLeftIcon data-icon="inline-start" />
-        一覧
+        {i18n.t("action.list")}
       </Button>
       <Separator orientation="vertical" class="h-4" />
-      <span class="text-sm font-medium tracking-tight">下書きエディタ</span>
+      <span class="text-sm font-medium tracking-tight">{i18n.t("write.heading")}</span>
     </div>
 
     <div class="flex items-center gap-3">
       <Tabs.Root bind:value={mode}>
         <Tabs.List>
-          <Tabs.Trigger value="block">ブロック</Tabs.Trigger>
-          <Tabs.Trigger value="edit">Markdown</Tabs.Trigger>
-          <Tabs.Trigger value="preview">プレビュー</Tabs.Trigger>
+          <Tabs.Trigger value="block">{i18n.t("write.block")}</Tabs.Trigger>
+          <Tabs.Trigger value="edit">{i18n.t("write.markdown")}</Tabs.Trigger>
+          <Tabs.Trigger value="preview">{i18n.t("write.preview")}</Tabs.Trigger>
         </Tabs.List>
       </Tabs.Root>
 
       <Button variant="outline" size="sm" onclick={startNewDraft}>
         <PlusIcon data-icon="inline-start" />
-        新規
+        {i18n.t("action.new")}
       </Button>
+
+      {#if selectedId}
+        <Button variant="outline" size="sm" onclick={() => void openHistory()}>
+          {i18n.t("action.history")}
+        </Button>
+      {/if}
 
       {#if selectedId || editingRemoteUri}
         <Button variant="outline" size="sm" onclick={() => void handleDelete()}>
           <Trash2Icon data-icon="inline-start" />
-          削除
+          {i18n.t("action.delete")}
         </Button>
       {/if}
 
-      <Button variant="outline" size="sm" disabled={saving} onclick={() => void handleSave()}>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={saving || isReadOnly}
+        onclick={() => void handleSave()}
+      >
         <SaveIcon data-icon="inline-start" />
-        {saving ? "保存中..." : "保存"}
+        {saving ? "..." : i18n.t("action.save")}
       </Button>
 
-      <Button size="sm" disabled={publishing} onclick={() => void handlePublish()}>
+      <Button size="sm" disabled={publishing || isReadOnly} onclick={requestPublish}>
         <SendIcon data-icon="inline-start" />
-        {publishing ? (editingRemoteUri ? "更新中..." : "公開中...") : (editingRemoteUri ? "更新" : "公開")}
+        {publishing ? "..." : editingRemoteUri ? i18n.t("action.update") : i18n.t("action.publish")}
       </Button>
     </div>
   </header>
@@ -322,20 +583,28 @@
           }}
         >
           <Tabs.List class="grid w-full grid-cols-2">
-            <Tabs.Trigger value="drafts" class="text-xs">下書き ({drafts.length})</Tabs.Trigger>
-            <Tabs.Trigger value="published" class="text-xs">公開済み ({filteredPublishedDocs.length})</Tabs.Trigger>
+            <Tabs.Trigger value="drafts" class="text-xs">
+              {i18n.t("write.draftsTab", { count: drafts.length })}
+            </Tabs.Trigger>
+            <Tabs.Trigger value="published" class="text-xs">
+              {i18n.t("write.publishedTab", { count: filteredPublishedDocs.length })}
+            </Tabs.Trigger>
           </Tabs.List>
         </Tabs.Root>
         {#if sidebarTab === "published" && publications.length > 0}
           <div class="mt-2">
             <Select.Root type="single" bind:value={selectedPublicationUri}>
-              <Select.Trigger size="sm" class="w-full text-xs" aria-label="Publication 切り替え">
+              <Select.Trigger
+                size="sm"
+                class="w-full text-xs"
+                aria-label={i18n.t("write.publicationSwitchAria")}
+              >
                 {selectedPublicationLabel}
               </Select.Trigger>
               <Select.Content>
                 <Select.Group>
-                  <Select.Item value="all" label="すべての Publication">
-                    すべての Publication
+                  <Select.Item value="all" label={i18n.t("write.allPublications")}>
+                    {i18n.t("write.allPublications")}
                   </Select.Item>
                   {#each publications as pub (pub.uri)}
                     <Select.Item value={pub.uri} label={pub.name}>
@@ -352,7 +621,7 @@
       <div class="flex-1 overflow-y-auto">
         {#if sidebarTab === "drafts"}
           {#if drafts.length === 0}
-            <p class="p-4 text-xs text-muted-foreground">まだ下書きがありません</p>
+            <p class="p-4 text-xs text-muted-foreground">{i18n.t("write.noDrafts")}</p>
           {:else}
             <ul class="flex flex-col divide-y divide-border">
               {#each drafts as draft (draft.id)}
@@ -366,7 +635,7 @@
                     onclick={() => openDraft(draft)}
                   >
                     <span class="truncate text-sm font-medium">
-                      {draft.title || "無題の下書き"}
+                      {draft.title || i18n.t("write.untitledDraft")}
                     </span>
                     <span class="text-[11px] text-muted-foreground tabular-nums">
                       {formatDate(draft.updated_at)}
@@ -379,8 +648,8 @@
         {:else if filteredPublishedDocs.length === 0}
           <p class="p-4 text-xs text-muted-foreground">
             {activeAccountDid === "local"
-              ? "ログインすると公開済み記事が表示されます"
-              : "公開済みの記事がありません"}
+              ? i18n.t("write.loginToSeePublished")
+              : i18n.t("write.noPublished")}
           </p>
         {:else}
           <ul class="flex flex-col divide-y divide-border">
@@ -395,7 +664,7 @@
                   onclick={() => void openPublished(doc)}
                 >
                   <span class="truncate text-sm font-medium">
-                    {doc.title || "無題の記事"}
+                    {doc.title || i18n.t("write.untitledArticle")}
                   </span>
                   <span class="truncate text-[11px] text-muted-foreground tabular-nums">
                     {formatDate(doc.published_at)}{doc.source_domain ? ` · ${doc.source_domain}` : ""}
@@ -410,10 +679,10 @@
 
     <!-- Editor / Preview -->
     <main class="flex min-w-0 flex-1 flex-col overflow-y-auto">
-      <div class="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 px-10 py-8">
-        {#if coverImageUrl}
+      <div class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-10 py-8">
+        {#if displayedCoverUrl}
           <img
-            src={coverImageUrl}
+            src={displayedCoverUrl}
             alt={title}
             class="aspect-[1.91/1] w-full rounded-lg object-cover"
             loading="lazy"
@@ -421,35 +690,124 @@
         {/if}
 
         <Input
-          placeholder="記事タイトルを入力…"
-          class="h-auto border-0 bg-transparent px-0 py-1 text-4xl font-bold tracking-tight shadow-none placeholder:text-muted-foreground/50 focus-visible:ring-0 md:text-4xl"
+          placeholder={i18n.t("write.titlePlaceholder")}
+          class="h-auto border-0 bg-transparent px-0 py-1 text-4xl font-bold tracking-tight shadow-none placeholder:text-muted-foreground/50 focus-visible:ring-0 disabled:opacity-80 dark:bg-transparent md:text-5xl"
+          disabled={isReadOnly}
           bind:value={title}
         />
 
         <div class="flex flex-wrap items-center gap-2">
+          <Select.Root type="single" bind:value={publishPublicationUri}>
+            <Select.Trigger
+              size="sm"
+              class="w-48 text-xs"
+              aria-label={i18n.t("write.publicationAria")}
+              disabled={isReadOnly}
+            >
+              {publishPublicationLabel}
+            </Select.Trigger>
+            <Select.Content>
+              <Select.Group>
+                {#each publications as pub (pub.uri)}
+                  <Select.Item value={pub.uri} label={pub.name}>{pub.name}</Select.Item>
+                {/each}
+              </Select.Group>
+            </Select.Content>
+          </Select.Root>
           <Input
-            placeholder="スラッグ (例: my-first-post)"
-            class="h-8 max-w-xs text-xs"
+            placeholder={i18n.t("write.slug")}
+            class="h-8 min-w-0 flex-1 text-xs"
             autocapitalize="none"
             autocorrect="off"
             spellcheck={false}
+            disabled={isReadOnly}
             bind:value={slug}
           />
           <Input
-            placeholder="タグ (カンマ区切り)"
-            class="h-8 max-w-xs text-xs"
+            placeholder={i18n.t("write.tags")}
+            class="h-8 min-w-0 flex-1 text-xs"
+            disabled={isReadOnly}
             bind:value={tagsInput}
           />
-          <span class="ml-auto text-xs text-muted-foreground tabular-nums">
-            {charCount} 文字
+          <span class="shrink-0 pl-1 text-xs text-muted-foreground tabular-nums">
+            {i18n.t("common.chars", { count: charCount })}
           </span>
         </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <Input
+            placeholder={i18n.t("write.description")}
+            class="h-8 min-w-0 flex-1 text-xs"
+            disabled={isReadOnly}
+            bind:value={description}
+          />
+          <label class="flex items-center gap-1.5 text-xs text-muted-foreground">
+            {i18n.t("write.schedule")}
+            <input
+              type="datetime-local"
+              class="h-8 rounded-md border border-input bg-transparent px-2 text-xs text-foreground outline-none focus:border-ring disabled:opacity-50"
+              disabled={isReadOnly}
+              bind:value={scheduledAt}
+            />
+          </label>
+          <label
+            class={cn(
+              "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border px-3 text-xs transition-colors hover:bg-accent",
+              (uploadingCover || isReadOnly) && "pointer-events-none opacity-50"
+            )}
+          >
+            {uploadingCover ? "..." : i18n.t("write.cover")}
+            <input
+              type="file"
+              accept="image/*"
+              class="hidden"
+              disabled={uploadingCover || isReadOnly}
+              onchange={handleCoverFile}
+            />
+          </label>
+          {#if displayedCoverUrl || coverBlob}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              class="h-8 text-xs"
+              disabled={isReadOnly}
+              onclick={handleRemoveCover}
+            >
+              {i18n.t("write.removeCover")}
+            </Button>
+          {/if}
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3 text-xs text-muted-foreground tabular-nums">
+          <span>{i18n.t("write.writingTime", { time: formatElapsed(writingSeconds) })}</span>
+          <label class="flex items-center gap-1.5">
+            {i18n.t("write.wordGoal")}
+            <input
+              type="number"
+              min="100"
+              step="100"
+              class="h-7 w-20 rounded-md border border-input bg-transparent px-2 text-xs text-foreground outline-none focus:border-ring disabled:opacity-50"
+              value={writingGoal}
+              disabled={isReadOnly}
+              oninput={handleGoalInput}
+            />
+            {i18n.t("write.chars")}
+          </label>
+          <span>{i18n.t("write.charGoal", { count: charCount, goal: writingGoal })}</span>
+        </div>
+
+        {#if readOnlyReason}
+          <p class="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+            {readOnlyReason}
+          </p>
+        {/if}
 
         {#if statusMessage}
           <p
             class={cn(
               "text-xs",
-              statusMessage.includes("失敗") ? "text-destructive" : "text-muted-foreground"
+              statusIsError ? "text-destructive" : "text-muted-foreground"
             )}
           >
             {statusMessage}
@@ -458,13 +816,21 @@
 
         <Separator />
 
-        {#if mode === "edit"}
+        {#if isReadOnly}
+          <div class="prose-yomi min-h-[420px] flex-1 py-2">
+            {@html previewHtml}
+          </div>
+        {:else if mode === "edit"}
           <div class="min-h-[420px] flex-1">
-            <MarkdownEditor bind:value={body} />
+            <MarkdownEditor bind:value={body} onUploadImage={handleUploadImage} />
           </div>
         {:else if mode === "block"}
           <div class="min-h-[420px] flex-1">
-            <RichEditor value={body} onChange={(next) => (body = next)} />
+            <RichEditor
+              value={body}
+              onChange={(next) => (body = next)}
+              onUploadImage={handleUploadImage}
+            />
           </div>
         {:else}
           <div class="prose-yomi min-h-[420px] flex-1 py-2">
@@ -475,3 +841,73 @@
     </main>
   </div>
 </div>
+
+<AlertDialog.Root bind:open={checklistOpen}>
+  <AlertDialog.Content>
+    <AlertDialog.Header>
+      <AlertDialog.Title>
+        {editingRemoteUri ? i18n.t("write.confirmUpdate") : i18n.t("write.confirmPublish")}
+      </AlertDialog.Title>
+      <AlertDialog.Description>
+        {i18n.t("write.confirmDescription")}
+      </AlertDialog.Description>
+    </AlertDialog.Header>
+    <ul class="flex flex-col gap-2 py-2 text-sm">
+      {#each checklist as item (item.label)}
+        <li class="flex items-center gap-2">
+          <span class={item.ok ? "text-primary" : item.required ? "text-destructive" : "text-muted-foreground"}>
+            {item.ok ? "✓" : item.required ? "✗" : "–"}
+          </span>
+          <span class={item.ok ? "" : item.required ? "text-destructive" : "text-muted-foreground"}>
+            {item.label}{item.required ? "" : i18n.t("write.optional")}
+          </span>
+        </li>
+      {/each}
+    </ul>
+    <AlertDialog.Footer>
+      <AlertDialog.Cancel>{i18n.t("bookmark.cancel")}</AlertDialog.Cancel>
+      <AlertDialog.Action disabled={!canPublish || publishing} onclick={() => void handlePublish()}>
+        {editingRemoteUri ? i18n.t("write.actionUpdate") : i18n.t("write.actionPublish")}
+      </AlertDialog.Action>
+    </AlertDialog.Footer>
+  </AlertDialog.Content>
+</AlertDialog.Root>
+
+<Dialog.Root bind:open={historyOpen}>
+  <Dialog.Content class="max-h-[80vh] overflow-y-auto sm:max-w-md">
+    <Dialog.Header>
+      <Dialog.Title>{i18n.t("write.historyTitle")}</Dialog.Title>
+      <Dialog.Description>{i18n.t("write.historyDescription")}</Dialog.Description>
+    </Dialog.Header>
+    {#if versions.length === 0}
+      <p class="py-4 text-sm text-muted-foreground">{i18n.t("write.historyEmpty")}</p>
+    {:else}
+      <ul class="flex max-h-80 flex-col divide-y divide-border overflow-y-auto">
+        {#each versions as version (version.id)}
+          <li class="flex items-center justify-between gap-3 py-2">
+            <div class="flex min-w-0 flex-col">
+              <span class="truncate text-sm font-medium">
+                {version.title || i18n.t("write.untitledDraft")}
+              </span>
+              <span class="text-[11px] text-muted-foreground tabular-nums">
+                {formatDate(version.created_at)} · {i18n.t("common.chars", { count: version.body_markdown.length })}
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              class="h-7 shrink-0 px-2.5 text-xs"
+              onclick={() => void handleRestoreVersion(version.id)}
+            >
+              {i18n.t("write.restore")}
+            </Button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    <Dialog.Footer>
+      <Button type="button" variant="outline" onclick={() => (historyOpen = false)}>{i18n.t("action.close")}</Button>
+    </Dialog.Footer>
+  </Dialog.Content>
+</Dialog.Root>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { convertFileSrc } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { marked } from "marked";
   import DOMPurify from "dompurify";
@@ -29,15 +30,30 @@
   import PrinterIcon from "@lucide/svelte/icons/printer";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import { i18n, LOCALE_OPTIONS, type Locale } from "$lib/i18n.svelte";
-  import { themeStore, type ThemeMode } from "$lib/theme.svelte";
+  import { hasSensitiveLabel, parseLabels } from "$lib/labels";
   import {
+    ACCENT_OPTIONS,
+    FONT_OPTIONS,
+    LABEL_MODE_OPTIONS,
+    themeStore,
+    type AccentColor,
+    type LabelMode,
+    type ReadingFont,
+    type ThemeMode
+  } from "$lib/theme.svelte";
+  import {
+    cacheImage,
     discoverSearch,
+    exportData,
     fetchDiscover,
     fetchReader,
     formatError,
     getDocument,
+    importData,
     listAccounts,
     listDocuments,
+    listMutedActors,
+    removeMutedActor,
     loginAppPassword,
     loginOAuth,
     logoutAccount,
@@ -48,36 +64,38 @@
     setRead,
     setScrollPosition,
     switchAccount,
-    syncActor
+    syncActor,
+    syncSubscriptions
   } from "$lib/api";
   import type {
     AccountSummary,
     ActorSearchResult,
     DocumentFilter,
-    DocumentRecord
+    DocumentRecord,
+    MutedActor
   } from "$lib/types";
 
   const SUPPORTED_LANGS = new Set(["ja", "en", "ko", "es", "pt", "fr", "de"]);
   const DISCOVER_CATEGORIES = [
-    "日記",
-    "テクノロジー",
-    "ゲーム",
-    "旅行",
-    "エンタメ",
-    "アート",
-    "写真",
-    "ライフスタイル",
-    "読書",
-    "グルメ",
-    "音楽",
-    "アニメ",
-    "漫画",
-    "スポーツ",
-    "健康",
-    "ビジネス",
-    "サイエンス",
-    "教育",
-    "政治"
+    { key: "diary", query: "日記" },
+    { key: "tech", query: "テクノロジー" },
+    { key: "games", query: "ゲーム" },
+    { key: "travel", query: "旅行" },
+    { key: "entertainment", query: "エンタメ" },
+    { key: "art", query: "アート" },
+    { key: "photo", query: "写真" },
+    { key: "lifestyle", query: "ライフスタイル" },
+    { key: "reading", query: "読書" },
+    { key: "gourmet", query: "グルメ" },
+    { key: "music", query: "音楽" },
+    { key: "anime", query: "アニメ" },
+    { key: "manga", query: "漫画" },
+    { key: "sports", query: "スポーツ" },
+    { key: "health", query: "健康" },
+    { key: "business", query: "ビジネス" },
+    { key: "science", query: "サイエンス" },
+    { key: "education", query: "教育" },
+    { key: "politics", query: "政治" }
   ];
 
   function detectDefaultLang(): string {
@@ -103,8 +121,11 @@
   let fetchingDiscover = $state(false);
   let discoverNotice = $state<string | null>(null);
   let extractingReader = $state(false);
+  let extractError = $state<string | null>(null);
+  const autoExtractAttempted = new Set<string>();
   let accountDialogOpen = $state(false);
   let settingsDialogOpen = $state(false);
+  let mutedActors = $state<MutedActor[]>([]);
   let accounts = $state<AccountSummary[]>([]);
   let loginHandle = $state("");
   let loginPassword = $state("");
@@ -114,9 +135,16 @@
   let readerPane: HTMLElement | undefined = $state();
   let scrollProgress = $state(0);
   let scrollTimer: ReturnType<typeof setTimeout> | null = null;
+  let readerRevealed = $state(false);
+  let coverSrc = $state<string | null>(null);
+  let transferSource = $state("markdown");
+  let transferPath = $state("");
+  let transferStatus = $state<string | null>(null);
+  let transferring = $state(false);
+  const imageSrcCache = new Map<string, Promise<string>>();
 
   const LANG_OPTIONS = [
-    { value: "all", label: "すべての言語" },
+    { value: "all", label: "" },
     { value: "ja", label: "日本語 (JA)" },
     { value: "en", label: "English (EN)" },
     { value: "ko", label: "한국어 (KO)" },
@@ -127,7 +155,7 @@
   ];
 
   const langLabel = $derived(
-    LANG_OPTIONS.find((opt) => opt.value === langFilter)?.label ?? "すべての言語"
+    LANG_OPTIONS.find((opt) => opt.value === langFilter)?.label || i18n.t("lang.all")
   );
 
   const activeAccount = $derived(
@@ -137,6 +165,143 @@
   const selectedDoc = $derived(
     documents.find((d) => d.uri === selectedUri) ?? null
   );
+  const selectedLabels = $derived(parseLabels(selectedDoc?.labels_json));
+  const selectedSensitive = $derived(hasSensitiveLabel(selectedDoc));
+  const selectedHiddenByLabel = $derived(
+    selectedSensitive && !readerRevealed && themeStore.labelMode !== "show"
+  );
+
+  function cachedImageUrl(url: string): Promise<string> {
+    let pending = imageSrcCache.get(url);
+    if (!pending) {
+      pending = cacheImage(url)
+        .then((path) => convertFileSrc(path))
+        .catch(() => url);
+      imageSrcCache.set(url, pending);
+    }
+    return pending;
+  }
+
+  async function hydrateReaderImages() {
+    await tick();
+    if (!readerPane) return;
+    const imgs = readerPane.querySelectorAll<HTMLImageElement>(".prose-yomi img");
+    for (const img of imgs) {
+      const remote = img.dataset.remoteSrc ?? img.getAttribute("src");
+      if (!remote || !/^https?:/i.test(remote)) continue;
+      img.dataset.remoteSrc = remote;
+      void cachedImageUrl(remote).then((src) => {
+        if (img.dataset.remoteSrc === remote) img.src = src;
+      });
+    }
+  }
+
+  $effect(() => {
+    const url = selectedDoc?.cover_image_url;
+    if (!url) {
+      coverSrc = null;
+      return;
+    }
+    let cancelled = false;
+    coverSrc = url;
+    void cachedImageUrl(url).then((src) => {
+      if (!cancelled) coverSrc = src;
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  $effect(() => {
+    const key = selectedDoc?.uri;
+    const syncedAt = selectedDoc?.synced_at;
+    const hasBody = Boolean(selectedDoc?.extracted_html || selectedDoc?.text_content);
+    if (!key || !hasBody) return;
+    void syncedAt;
+    void hydrateReaderImages();
+  });
+
+  // Automatically extract external article bodies once per document when the record has no body.
+  $effect(() => {
+    const doc = selectedDoc;
+    if (!doc || extractingReader) return;
+    if (doc.extracted_html || doc.text_content) return;
+    if (!doc.canonical_url) return;
+    if (autoExtractAttempted.has(doc.uri)) return;
+    autoExtractAttempted.add(doc.uri);
+    void handleFetchReader(true);
+  });
+
+  function handleKeydown(event: KeyboardEvent) {
+    const target = event.target as HTMLElement | null;
+    const editable = Boolean(
+      target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+    );
+    if (event.key === "Escape" && selectedUri) {
+      event.preventDefault();
+      backToList();
+      return;
+    }
+    if (editable || event.metaKey || event.ctrlKey || event.altKey) return;
+    switch (event.key) {
+      case "/":
+        event.preventDefault();
+        document.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+        break;
+      case "r":
+        void handleRandom();
+        break;
+      case "g":
+        activeTab = "discover";
+        void refreshList();
+        break;
+      case "f":
+        activeTab = "following";
+        void refreshList();
+        break;
+      case "u":
+        activeTab = "unread";
+        void refreshList();
+        break;
+      case "b":
+        activeTab = "bookmarked";
+        void refreshList();
+        break;
+    }
+  }
+
+  async function handleExport(format: "zip" | "json") {
+    transferring = true;
+    transferStatus = null;
+    try {
+      const path = await exportData(format);
+      transferStatus = i18n.t("status.exported", { path });
+    } catch (err) {
+      transferStatus = i18n.t("status.exportFailed", { error: formatError(err) });
+    } finally {
+      transferring = false;
+    }
+  }
+
+  async function handleImport() {
+    const path = transferPath.trim();
+    if (!path) return;
+    transferring = true;
+    transferStatus = null;
+    try {
+      const count = await importData(transferSource, path);
+      transferStatus = i18n.t("status.imported", { count });
+      transferPath = "";
+      await refreshList();
+    } catch (err) {
+      transferStatus = i18n.t("status.importFailed", { error: formatError(err) });
+    } finally {
+      transferring = false;
+    }
+  }
 
   function buildFilter(): DocumentFilter {
     const filter: DocumentFilter = {};
@@ -155,9 +320,10 @@
       const filter = buildFilter();
       const q = searchQuery.trim();
       if (q && activeTab === "discover") {
-        await discoverSearch(q, 30);
+        documents = await discoverSearch(q, filter, 50);
+      } else {
+        documents = q ? await searchDocuments(q, filter) : await listDocuments(filter);
       }
-      documents = q ? await searchDocuments(q, filter) : await listDocuments(filter);
     } catch (err) {
       errorMessage = String(err);
     } finally {
@@ -167,6 +333,7 @@
 
   async function openDoc(doc: DocumentRecord) {
     selectedUri = doc.uri;
+    readerRevealed = false;
     scrollProgress = doc.scroll_position;
     try {
       const full = await getDocument(doc.uri);
@@ -255,10 +422,10 @@
     syncStatus = null;
     try {
       const count = await syncActor(target);
-      syncStatus = `${target} から ${count} 件の記事を同期しました`;
+      syncStatus = i18n.t("status.synced", { target, count });
       await refreshList();
     } catch (err) {
-      syncStatus = `同期に失敗しました: ${String(err)}`;
+      syncStatus = i18n.t("status.syncFailed", { error: formatError(err) });
     } finally {
       syncing = false;
     }
@@ -272,10 +439,10 @@
     try {
       actorResults = await searchActors(q);
       if (actorResults.length === 0) {
-        syncStatus = "該当するアカウントが見つかりませんでした";
+        syncStatus = i18n.t("status.accountNotFound");
       }
     } catch (err) {
-      syncStatus = `検索に失敗しました: ${String(err)}`;
+      syncStatus = i18n.t("status.searchFailed", { error: formatError(err) });
     } finally {
       searchingActors = false;
     }
@@ -288,7 +455,7 @@
     try {
       const count = await fetchDiscover(200);
       await refreshList();
-      discoverNotice = `グローバルから ${count} 件取得しました`;
+      discoverNotice = i18n.t("status.discoverFetched", { count });
     } catch (err) {
       errorMessage = String(err);
     } finally {
@@ -296,18 +463,27 @@
     }
   }
 
-  async function handleFetchReader() {
+  async function handleFetchReader(automatic = false) {
     if (!selectedDoc) return;
     extractingReader = true;
     errorMessage = null;
+    extractError = null;
     try {
       const updated = await fetchReader(selectedDoc.uri);
       const idx = documents.findIndex((d) => d.uri === updated.uri);
       if (idx >= 0) {
         documents[idx] = updated;
       }
+      if (!updated.extracted_html && !updated.text_content) {
+        extractError = i18n.t("reader.autoExtractEmpty");
+      }
     } catch (err) {
-      errorMessage = String(err);
+      const message = formatError(err);
+      if (automatic) {
+        extractError = i18n.t("reader.autoExtractFailed", { error: message });
+      } else {
+        errorMessage = message;
+      }
     } finally {
       extractingReader = false;
     }
@@ -329,7 +505,7 @@
   function formatDate(iso: string): string {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleDateString("ja-JP", {
+    return d.toLocaleDateString(i18n.locale, {
       year: "numeric",
       month: "2-digit",
       day: "2-digit"
@@ -346,9 +522,9 @@
     }
   }
 
-  function estimateMinutes(text: string | null): number {
-    if (!text) return 1;
-    return Math.max(1, Math.round(text.length / 400));
+  function estimateMinutes(contentLength: number): number {
+    if (!contentLength) return 1;
+    return Math.max(1, Math.round(contentLength / 400));
   }
 
   const renderedCache = new Map<string, string>();
@@ -363,21 +539,28 @@
     }
   }
 
+  function hasMarkdownBody(doc: DocumentRecord): boolean {
+    if (!doc.text_content) return false;
+    if (!doc.extracted_html) return true;
+    return /(^|\n)(#{1,6}\s|```)/.test(doc.text_content);
+  }
+
   function renderBody(doc: DocumentRecord): string {
-    const cacheKey = `${doc.uri}|${doc.synced_at}|${doc.extracted_html ? "html" : "md"}`;
+    const useMarkdown = hasMarkdownBody(doc);
+    const cacheKey = `${doc.uri}|${doc.synced_at}|${useMarkdown ? "md" : doc.extracted_html ? "html" : "empty"}`;
     const cached = renderedCache.get(cacheKey);
     if (cached !== undefined) return cached;
 
     let rawHtml = "";
-    if (doc.extracted_html) {
-      rawHtml = doc.extracted_html;
-    } else if (doc.text_content) {
+    if (useMarkdown && doc.text_content) {
       const normalized = doc.text_content.replace(
         /^```([a-zA-Z0-9_-]+):([^\n]+)$/gm,
         (_, lang: string, title: string) =>
           `<div class="code-title">${title.trim()}</div>\n\`\`\`${lang}`
       );
       rawHtml = marked.parse(normalized, { async: false, breaks: true });
+    } else if (doc.extracted_html) {
+      rawHtml = doc.extracted_html;
     }
 
     const sanitized = DOMPurify.sanitize(rawHtml, {
@@ -404,6 +587,57 @@
           }
         }
       }
+      for (const code of parsed.querySelectorAll("pre > code.language-atomic-answer")) {
+        const pre = code.parentElement;
+        if (!pre) continue;
+        const raw = code.textContent ?? "";
+        const [head, points = ""] = raw.split(/\n---\n/);
+        const lines = head.split("\n");
+        const question = lines
+          .find((line) => /^Q[:：]/.test(line))
+          ?.replace(/^Q[:：]\s*/, "")
+          .trim();
+        const answerStart = lines.findIndex((line) => /^A[:：]/.test(line));
+        const answer =
+          answerStart >= 0
+            ? [
+                lines[answerStart].replace(/^A[:：]\s*/, ""),
+                ...lines.slice(answerStart + 1)
+              ]
+                .join(" ")
+                .trim()
+            : "";
+        const bullets = points
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => /^[-*]\s+/.test(line))
+          .map((line) => line.replace(/^[-*]\s+/, ""));
+
+        const card = parsed.createElement("div");
+        card.className = "yomi-summary";
+        if (question) {
+          const q = parsed.createElement("p");
+          q.className = "yomi-summary-q";
+          q.textContent = question;
+          card.append(q);
+        }
+        if (answer) {
+          const a2 = parsed.createElement("p");
+          a2.className = "yomi-summary-a";
+          a2.textContent = answer;
+          card.append(a2);
+        }
+        if (bullets.length > 0) {
+          const ul = parsed.createElement("ul");
+          for (const bullet of bullets) {
+            const li = parsed.createElement("li");
+            li.textContent = bullet;
+            ul.append(li);
+          }
+          card.append(ul);
+        }
+        pre.replaceWith(card);
+      }
       finalHtml = parsed.body.innerHTML;
     }
 
@@ -419,15 +653,34 @@
     }
   }
 
+  async function loadMutedActors() {
+    try {
+      mutedActors = await listMutedActors();
+    } catch {
+      mutedActors = [];
+    }
+  }
+
+  async function handleUnmute(did: string) {
+    try {
+      await removeMutedActor(did);
+      mutedActors = mutedActors.filter((a) => a.did !== did);
+      await refreshList();
+    } catch (err) {
+      errorMessage = formatError(err);
+    }
+  }
+
   async function handleOAuthLogin() {
     loggingIn = true;
-    authStatus = "ブラウザでログインを完了してください...";
+    authStatus = i18n.t("auth.browserPending");
     try {
-      const account = await loginOAuth(loginHandle.trim());
-      authStatus = `@${account.handle} でログインしました`;
+      const account = await loginOAuth(loginHandle.trim(), i18n.locale);
+      authStatus = i18n.t("auth.loggedIn", { handle: account.handle });
       await refreshAccounts();
+      void syncSubscriptionsAndRefresh();
     } catch (err) {
-      authStatus = `OAuth ログインに失敗しました: ${formatError(err)}`;
+      authStatus = i18n.t("auth.oauthFailed", { error: formatError(err) });
     } finally {
       loggingIn = false;
     }
@@ -442,32 +695,43 @@
     try {
       const account = await loginAppPassword(h, p);
       loginPassword = "";
-      authStatus = `@${account.handle} でログインしました`;
+      authStatus = i18n.t("auth.loggedIn", { handle: account.handle });
       await refreshAccounts();
+      void syncSubscriptionsAndRefresh();
     } catch (err) {
-      authStatus = `ログインに失敗しました: ${formatError(err)}`;
+      authStatus = i18n.t("auth.loginFailed", { error: formatError(err) });
     } finally {
       loggingIn = false;
+    }
+  }
+
+  async function syncSubscriptionsAndRefresh() {
+    try {
+      await syncSubscriptions();
+      await refreshList();
+    } catch {
+      // No active account or offline: keep the cached feed.
     }
   }
 
   async function handleSwitchAccount(did: string) {
     try {
       await switchAccount(did);
-      authStatus = "アカウントを切り替えました";
+      authStatus = i18n.t("auth.switched");
       await refreshAccounts();
+      void syncSubscriptionsAndRefresh();
     } catch (err) {
-      authStatus = `切り替えに失敗しました: ${formatError(err)}`;
+      authStatus = i18n.t("auth.switchFailed", { error: formatError(err) });
     }
   }
 
   async function handleLogout(did: string) {
     try {
       await logoutAccount(did);
-      authStatus = "ログアウトしました";
+      authStatus = i18n.t("auth.loggedOut");
       await refreshAccounts();
     } catch (err) {
-      authStatus = `ログアウトに失敗しました: ${formatError(err)}`;
+      authStatus = i18n.t("auth.logoutFailed", { error: formatError(err) });
     }
   }
 
@@ -475,9 +739,20 @@
     return did.length > 28 ? `${did.slice(0, 18)}…${did.slice(-6)}` : did;
   }
 
+  onMount(() => {
+    const timer = setInterval(() => {
+      if (activeAccount && !document.hidden) {
+        void syncSubscriptionsAndRefresh();
+      }
+    }, 5 * 60 * 1000);
+    return () => clearInterval(timer);
+  });
+
   onMount(async () => {
     void refreshList();
-    void refreshAccounts();
+    void refreshAccounts().then(() => {
+      if (activeAccount) void syncSubscriptionsAndRefresh();
+    });
     const params = new URLSearchParams(window.location.search);
     const openUri = params.get("open");
     if (openUri) {
@@ -491,6 +766,8 @@
   });
 </script>
 
+<svelte:window onkeydown={handleKeydown} />
+
 <div class="flex h-screen flex-col overflow-hidden bg-background text-foreground">
   {#if selectedDoc}
     <!-- Reading Mode (centered, quiet) -->
@@ -498,11 +775,11 @@
       <div class="flex min-w-0 items-center gap-3">
         <Button variant="ghost" size="sm" onclick={backToList}>
           <ArrowLeftIcon data-icon="inline-start" />
-          一覧
+          {i18n.t("action.list")}
         </Button>
         <Separator orientation="vertical" class="h-4" />
         <span class="truncate text-xs text-muted-foreground tabular-nums">
-          {selectedDoc.source_domain ?? "unknown"} · 約 {estimateMinutes(selectedDoc.text_content)} 分
+          {selectedDoc.source_domain ?? i18n.t("common.unknown")}{#if selectedDoc.content_length > 0} · {i18n.t("common.minutes", { count: estimateMinutes(selectedDoc.content_length) })}{/if}
         </span>
       </div>
 
@@ -513,7 +790,7 @@
           onclick={toggleRead}
         >
           <CheckIcon data-icon="inline-start" />
-          {selectedDoc.is_read ? "既読" : "既読にする"}
+          {selectedDoc.is_read ? i18n.t("reader.markedRead") : i18n.t("reader.markRead")}
         </Button>
 
         <Button
@@ -522,7 +799,7 @@
           onclick={handleBookmarkClick}
         >
           <BookmarkIcon data-icon="inline-start" />
-          {selectedDoc.is_bookmarked ? "保存済み" : "保存"}
+          {selectedDoc.is_bookmarked ? i18n.t("reader.saved") : i18n.t("reader.bookmark")}
         </Button>
 
         {#if selectedDoc.canonical_url}
@@ -530,10 +807,10 @@
             variant="outline"
             size="sm"
             disabled={extractingReader}
-            onclick={handleFetchReader}
+            onclick={() => void handleFetchReader()}
           >
             <RefreshCwIcon data-icon="inline-start" />
-            {extractingReader ? "抽出中..." : "本文を取得"}
+            {extractingReader ? i18n.t("reader.extracting") : i18n.t("reader.fetchBody")}
           </Button>
           <Button
             variant="outline"
@@ -545,15 +822,15 @@
             }}
           >
             <ExternalLinkIcon data-icon="inline-start" />
-            元サイトで見る
+            {i18n.t("reader.openOriginal")}
           </Button>
         {/if}
         <Button
           variant="ghost"
           size="sm"
           class="size-8 p-0"
-          aria-label="印刷 / PDF"
-          title="印刷 / PDF"
+          aria-label={i18n.t("reader.print")}
+          title={i18n.t("reader.print")}
           onclick={() => {
             import("@tauri-apps/api/core")
               .then(({ invoke }) => invoke("app_print"))
@@ -577,7 +854,7 @@
       onscroll={handleScroll}
       class="flex-1 overflow-y-auto"
     >
-      <article class="mx-auto flex max-w-5xl flex-col gap-6 px-10 py-14">
+      <article class="mx-auto flex max-w-3xl flex-col gap-6 px-10 py-14">
         <div class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
             <span>{formatDate(selectedDoc.published_at)}</span>
@@ -595,7 +872,7 @@
                 href="/author/{encodeURIComponent(selectedDoc.author_did)}"
                 class="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               >
-                著者プロフィール
+                {i18n.t("reader.authorProfile")}
               </a>
             {/if}
             {#if selectedDoc.lang}
@@ -603,8 +880,11 @@
                 {selectedDoc.lang}
               </Badge>
             {/if}
+            {#each selectedLabels as label (label)}
+              <Badge variant="outline" class="px-1.5 py-0 text-[11px]">{label}</Badge>
+            {/each}
             {#if selectedDoc.bookmarked_at}
-              <span>· 保存日 {formatDate(selectedDoc.bookmarked_at)}</span>
+              <span>· {i18n.t("common.savedOn", { date: formatDate(selectedDoc.bookmarked_at) })}</span>
             {/if}
           </div>
 
@@ -619,9 +899,9 @@
           {/if}
         </div>
 
-        {#if selectedDoc?.cover_image_url}
+        {#if coverSrc || selectedDoc?.cover_image_url}
           <img
-            src={selectedDoc.cover_image_url}
+            src={coverSrc ?? selectedDoc.cover_image_url}
             alt={selectedDoc.title}
             class="aspect-[1.91/1] w-full rounded-lg object-cover"
             loading="lazy"
@@ -630,64 +910,88 @@
 
         <Separator />
 
-        {#if selectedDoc.extracted_html || selectedDoc.text_content}
-          <div class="prose-yomi">
-            {@html renderBody(selectedDoc)}
+        <div class="relative">
+          <div
+            class={cn(
+              selectedHiddenByLabel &&
+                themeStore.labelMode === "blur" &&
+                "pointer-events-none max-h-72 select-none overflow-hidden blur-md",
+              selectedHiddenByLabel &&
+                themeStore.labelMode === "hide" &&
+                "pointer-events-none invisible h-0 overflow-hidden"
+            )}
+          >
+            {#if selectedDoc.extracted_html || selectedDoc.text_content}
+              <div class="prose-yomi">
+                {@html renderBody(selectedDoc)}
+              </div>
+            {:else}
+              <div class="py-10">
+                <Empty.Root>
+                  <Empty.Header>
+                    <Empty.Media variant="icon">
+                      <BookOpenIcon />
+                    </Empty.Media>
+                    <Empty.Title>{i18n.t("reader.noBodyTitle")}</Empty.Title>
+                    <Empty.Description>
+                      {i18n.t("reader.noBodyDescription")}
+                    </Empty.Description>
+                  </Empty.Header>
+                  {#if selectedDoc.canonical_url}
+                    <Empty.Content>
+                      {#if extractError}
+                        <p class="mb-3 max-w-md text-center text-xs text-muted-foreground">
+                          {extractError}
+                        </p>
+                      {/if}
+                      <div class="flex flex-wrap items-center justify-center gap-2">
+                        <Button
+                          variant="default"
+                          size="sm"
+                          disabled={extractingReader}
+                          onclick={() => void handleFetchReader()}
+                        >
+                          <RefreshCwIcon data-icon="inline-start" />
+                          {extractingReader ? i18n.t("reader.fetching") : i18n.t("reader.fetchBody")}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onclick={() => {
+                            if (selectedDoc?.canonical_url) {
+                              void openUrl(selectedDoc.canonical_url);
+                            }
+                          }}
+                        >
+                          <ExternalLinkIcon data-icon="inline-start" />
+                          {i18n.t("reader.openOriginal")}
+                        </Button>
+                      </div>
+                    </Empty.Content>
+                  {/if}
+                </Empty.Root>
+              </div>
+            {/if}
           </div>
-        {:else}
-          <div class="py-10">
-            <Empty.Root>
-              <Empty.Header>
-                <Empty.Media variant="icon">
-                  <BookOpenIcon />
-                </Empty.Media>
-                <Empty.Title>本文が PDS に含まれていません</Empty.Title>
-                <Empty.Description>
-                  元サイトから本文を抽出するか、ブラウザで元サイトを開いて読めます。
-                </Empty.Description>
-              </Empty.Header>
-              {#if selectedDoc.canonical_url}
-                <Empty.Content>
-                  <div class="flex flex-wrap items-center justify-center gap-2">
-                    <Button
-                      variant="default"
-                      size="sm"
-                      disabled={extractingReader}
-                      onclick={handleFetchReader}
-                    >
-                      <RefreshCwIcon data-icon="inline-start" />
-                      {extractingReader ? "取得中..." : "本文を取得"}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onclick={() => {
-                        if (selectedDoc?.canonical_url) {
-                          void openUrl(selectedDoc.canonical_url);
-                        }
-                      }}
-                    >
-                      <ExternalLinkIcon data-icon="inline-start" />
-                      元サイトで見る
-                    </Button>
-                  </div>
-                </Empty.Content>
-              {/if}
-            </Empty.Root>
-          </div>
-        {/if}
+          {#if selectedHiddenByLabel}
+            <div
+              class={cn(
+                "flex flex-col items-center justify-center gap-2 rounded-lg border border-border bg-muted/30 p-8 text-center",
+                themeStore.labelMode === "blur" && "absolute inset-0 bg-background/60"
+              )}
+            >
+              <p class="text-sm text-muted-foreground">
+                {i18n.t("reader.contentLabel", { labels: selectedLabels.join(", ") })}
+              </p>
+              <Button size="sm" variant="outline" onclick={() => (readerRevealed = true)}>
+                {i18n.t("reader.reveal")}
+              </Button>
+            </div>
+          {/if}
+        </div>
 
         {#if parseTags(selectedDoc.tags_json).length > 0}
-          {#if selectedDoc?.cover_image_url}
-          <img
-            src={selectedDoc.cover_image_url}
-            alt={selectedDoc.title}
-            class="aspect-[1.91/1] w-full rounded-lg object-cover"
-            loading="lazy"
-          />
-        {/if}
-
-        <Separator />
+          <Separator />
           <div class="flex flex-wrap gap-2">
             {#each parseTags(selectedDoc.tags_json) as tag (tag)}
               <button
@@ -711,7 +1015,7 @@
     <!-- Library / List Mode (wide, scannable, centered) -->
     <header class="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border px-6">
       <div class="flex items-center gap-2.5">
-        <img src="/favicon.png" alt="Yomi" class="size-8 rounded-md" />
+        <img src="/favicon.png" alt="Yomi" class="size-8 rounded-md dark:invert" />
         <span class="text-base font-medium tracking-tight">Yomi</span>
       </div>
 
@@ -734,9 +1038,12 @@
           variant="ghost"
           size="sm"
           class="size-8 p-0"
-          aria-label="設定"
-          title="設定"
-          onclick={() => (settingsDialogOpen = true)}
+          aria-label={i18n.t("settings.title")}
+          title={i18n.t("settings.title")}
+          onclick={() => {
+            settingsDialogOpen = true;
+            void loadMutedActors();
+          }}
         >
           <SettingsIcon class="size-4" />
         </Button>
@@ -763,15 +1070,15 @@
           <div class="flex items-baseline gap-2.5">
             <h1 class="text-xl font-medium tracking-tight">
               {activeTab === "following"
-                ? "フォロー"
+                ? i18n.t("tab.following")
                 : activeTab === "discover"
-                  ? "グローバル"
+                  ? i18n.t("tab.discover")
                   : activeTab === "unread"
-                    ? "未読"
-                    : "ブックマーク"}
+                    ? i18n.t("tab.unread")
+                    : i18n.t("tab.bookmarked")}
             </h1>
             <span class="text-xs text-muted-foreground tabular-nums">
-              {documents.length} 件
+              {i18n.t("common.count", { count: documents.length })}
             </span>
           </div>
 
@@ -783,29 +1090,32 @@
               onclick={() => void handleFetchDiscover()}
             >
               <CompassIcon data-icon="inline-start" />
-              {fetchingDiscover ? "取得中..." : "新着"}
+              {fetchingDiscover ? i18n.t("reader.fetching") : i18n.t("action.refresh")}
             </Button>
             <Button variant="ghost" size="sm" onclick={() => (syncDialogOpen = true)}>
               <SearchIcon data-icon="inline-start" />
-              著者追加
+              {i18n.t("action.addAuthor")}
             </Button>
             <Button variant="ghost" size="sm" onclick={handleRandom}>
               <ShuffleIcon data-icon="inline-start" />
-              ランダム
+              {i18n.t("action.random")}
             </Button>
             <Select.Root
               type="single"
               bind:value={langFilter}
               onValueChange={() => void refreshList()}
             >
-              <Select.Trigger size="sm" class="w-40" aria-label="言語フィルター">
+              <Select.Trigger size="sm" class="w-40" aria-label={i18n.t("lang.filter")}>
                 {langLabel}
               </Select.Trigger>
               <Select.Content>
                 <Select.Group>
                   {#each LANG_OPTIONS as opt (opt.value)}
-                    <Select.Item value={opt.value} label={opt.label}>
-                      {opt.label}
+                    <Select.Item
+                      value={opt.value}
+                      label={opt.value === "all" ? i18n.t("lang.all") : opt.label}
+                    >
+                      {opt.value === "all" ? i18n.t("lang.all") : opt.label}
                     </Select.Item>
                   {/each}
                 </Select.Group>
@@ -825,29 +1135,29 @@
                 />
                 <Input
                   type="search"
-                  placeholder="検索"
+                  placeholder={i18n.t("list.searchPlaceholder")}
                   class="pl-8"
                   bind:value={searchQuery}
                 />
               </div>
-              <Button type="submit" variant="secondary" size="sm">検索</Button>
+              <Button type="submit" variant="secondary" size="sm">{i18n.t("action.search")}</Button>
             </form>
           </div>
         </div>
 
         {#if activeTab === "discover"}
           <div class="flex flex-nowrap gap-1.5 overflow-x-auto pb-1">
-            {#each DISCOVER_CATEGORIES as cat (cat)}
+            {#each DISCOVER_CATEGORIES as cat (cat.key)}
               <Button
-                variant={searchQuery === cat ? "default" : "outline"}
+                variant={searchQuery === cat.query ? "default" : "outline"}
                 size="sm"
                 class="h-7 shrink-0 px-2.5 text-xs"
                 onclick={() => {
-                  searchQuery = cat;
+                  searchQuery = cat.query;
                   void refreshList();
                 }}
               >
-                {cat}
+                {i18n.t(`category.${cat.key}`)}
               </Button>
             {/each}
           </div>
@@ -862,7 +1172,7 @@
         {#if errorMessage}
           <Alert.Root variant="destructive">
             <CircleAlertIcon />
-            <Alert.Title>読み込みエラー</Alert.Title>
+            <Alert.Title>{i18n.t("list.loadError")}</Alert.Title>
             <Alert.Description>{errorMessage}</Alert.Description>
           </Alert.Root>
         {:else if loading && documents.length === 0}
@@ -882,8 +1192,8 @@
                 <Empty.Media variant="icon">
                   <BookOpenIcon />
                 </Empty.Media>
-                <Empty.Title>記事がありません</Empty.Title>
-                <Empty.Description>検索条件やタブを変更してください</Empty.Description>
+                <Empty.Title>{i18n.t("list.emptyTitle")}</Empty.Title>
+                <Empty.Description>{i18n.t("list.emptyDescription")}</Empty.Description>
               </Empty.Header>
             </Empty.Root>
           </div>
@@ -927,21 +1237,23 @@
 
                   <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
                     <span class="font-medium text-foreground/75">
-                      {doc.source_domain ?? "unknown"}
+                      {doc.source_domain ?? i18n.t("common.unknown")}
                     </span>
                     {#if doc.author_handle}
                       <span>·</span>
                       <span>@{doc.author_handle}</span>
                     {/if}
-                    <span>·</span>
-                    <span>約 {estimateMinutes(doc.text_content)} 分</span>
+                    {#if doc.content_length > 0}
+                      <span>·</span>
+                      <span>{i18n.t("common.minutes", { count: estimateMinutes(doc.content_length) })}</span>
+                    {/if}
                     {#if doc.lang}
                       <Badge variant="secondary" class="px-1.5 py-0 text-[11px] uppercase">
                         {doc.lang}
                       </Badge>
                     {/if}
                     {#if activeTab === "bookmarked" && doc.bookmarked_at}
-                      <span>· 保存日 {formatDate(doc.bookmarked_at)}</span>
+                      <span>· {i18n.t("common.savedOn", { date: formatDate(doc.bookmarked_at) })}</span>
                     {/if}
                   </div>
                 </button>
@@ -957,14 +1269,14 @@
 <AlertDialog.Root bind:open={confirmRemoveBookmarkOpen}>
   <AlertDialog.Content>
     <AlertDialog.Header>
-      <AlertDialog.Title>ブックマークを解除しますか？</AlertDialog.Title>
+      <AlertDialog.Title>{i18n.t("bookmark.removeTitle")}</AlertDialog.Title>
       <AlertDialog.Description>
-        「{selectedDoc?.title ?? ""}」を保存済み一覧から外します。
+        {i18n.t("bookmark.removeDescription", { title: selectedDoc?.title ?? "" })}
       </AlertDialog.Description>
     </AlertDialog.Header>
     <AlertDialog.Footer>
-      <AlertDialog.Cancel>キャンセル</AlertDialog.Cancel>
-      <AlertDialog.Action onclick={confirmRemoveBookmark}>解除する</AlertDialog.Action>
+      <AlertDialog.Cancel>{i18n.t("bookmark.cancel")}</AlertDialog.Cancel>
+      <AlertDialog.Action onclick={confirmRemoveBookmark}>{i18n.t("bookmark.removeConfirm")}</AlertDialog.Action>
     </AlertDialog.Footer>
   </AlertDialog.Content>
 </AlertDialog.Root>
@@ -972,9 +1284,9 @@
 <Dialog.Root bind:open={accountDialogOpen}>
   <Dialog.Content class="sm:max-w-md">
     <Dialog.Header>
-      <Dialog.Title>アカウント</Dialog.Title>
+      <Dialog.Title>{i18n.t("account.title")}</Dialog.Title>
       <Dialog.Description>
-        AT Protocol アカウントでログインして、複数アカウントを切り替えられます。
+        {i18n.t("account.description")}
       </Dialog.Description>
     </Dialog.Header>
 
@@ -1000,7 +1312,7 @@
               {#if acc.is_active}
                 <span class="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
                   <span class="size-1.5 rounded-full bg-primary"></span>
-                  使用中
+                  {i18n.t("account.active")}
                 </span>
               {:else}
                 <Button
@@ -1009,7 +1321,7 @@
                   size="sm"
                   onclick={() => void handleSwitchAccount(acc.did)}
                 >
-                  切替
+                  {i18n.t("account.switch")}
                 </Button>
               {/if}
               <Button
@@ -1018,26 +1330,18 @@
                 size="sm"
                 onclick={() => void handleLogout(acc.did)}
               >
-                削除
+                {i18n.t("account.remove")}
               </Button>
             </div>
           {/each}
         </div>
-        {#if selectedDoc?.cover_image_url}
-          <img
-            src={selectedDoc.cover_image_url}
-            alt={selectedDoc.title}
-            class="aspect-[1.91/1] w-full rounded-lg object-cover"
-            loading="lazy"
-          />
-        {/if}
 
         <Separator />
       {/if}
 
       <div class="flex flex-col gap-3">
         <Input
-          placeholder="handle (例: example.bsky.social / 空欄可)"
+          placeholder={i18n.t("account.handlePlaceholder")}
           autocapitalize="none"
           autocorrect="off"
           autocomplete="off"
@@ -1049,7 +1353,7 @@
           class="w-full"
           onclick={() => void handleOAuthLogin()}
         >
-          {loggingIn ? "もう一度ブラウザで開く" : "ブラウザでログイン (OAuth)"}
+          {loggingIn ? i18n.t("account.oauthRetry") : i18n.t("account.oauthLogin")}
         </Button>
 
         <div class="flex justify-center">
@@ -1058,7 +1362,7 @@
             class="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
             onclick={() => (showAppPassword = !showAppPassword)}
           >
-            {showAppPassword ? "App Password を閉じる" : "App Password でログインする"}
+            {showAppPassword ? i18n.t("account.hideAppPassword") : i18n.t("account.showAppPassword")}
           </button>
         </div>
 
@@ -1076,7 +1380,7 @@
               bind:value={loginPassword}
             />
             <Button type="submit" variant="secondary" class="w-full" disabled={loggingIn}>
-              {loggingIn ? "ログイン中..." : "App Password でログイン"}
+              {loggingIn ? i18n.t("account.loggingIn") : i18n.t("account.appPasswordLogin")}
             </Button>
           </form>
         {/if}
@@ -1092,9 +1396,9 @@
 <Dialog.Root bind:open={syncDialogOpen}>
   <Dialog.Content>
     <Dialog.Header>
-      <Dialog.Title>著者を探して追加</Dialog.Title>
+      <Dialog.Title>{i18n.t("sync.title")}</Dialog.Title>
       <Dialog.Description>
-        名前や handle、DID で著者を探し、Standard.site の公開記事を取り込みます。
+        {i18n.t("sync.description")}
       </Dialog.Description>
     </Dialog.Header>
 
@@ -1107,7 +1411,7 @@
     >
       <div class="flex items-center gap-2">
         <Input
-          placeholder="例: example.bsky.social または名前で検索"
+          placeholder={i18n.t("sync.placeholder")}
           autocapitalize="none"
           autocorrect="off"
           autocomplete="off"
@@ -1121,7 +1425,7 @@
           onclick={() => void handleSearchActors()}
         >
           <SearchIcon data-icon="inline-start" />
-          {searchingActors ? "検索中" : "探す"}
+          {searchingActors ? i18n.t("sync.searching") : i18n.t("sync.find")}
         </Button>
       </div>
 
@@ -1142,7 +1446,7 @@
                 disabled={syncing}
                 onclick={() => void handleSync(actor.did)}
               >
-                同期
+                {i18n.t("sync.syncOne")}
               </Button>
             </li>
           {/each}
@@ -1154,11 +1458,11 @@
       {/if}
       <Dialog.Footer>
         <Button type="button" variant="outline" onclick={() => (syncDialogOpen = false)}>
-          閉じる
+          {i18n.t("sync.close")}
         </Button>
         <Button type="submit" disabled={syncing}>
           <RefreshCwIcon data-icon="inline-start" />
-          {syncing ? "同期中..." : "同期する"}
+          {syncing ? i18n.t("sync.syncing") : i18n.t("sync.sync")}
         </Button>
       </Dialog.Footer>
     </form>
@@ -1167,30 +1471,78 @@
 
 <!-- Settings Dialog -->
 <Dialog.Root bind:open={settingsDialogOpen}>
-  <Dialog.Content class="sm:max-w-sm">
+  <Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-md">
     <Dialog.Header>
-      <Dialog.Title>設定</Dialog.Title>
-      <Dialog.Description>外観と表示言語を変更できます。</Dialog.Description>
+      <Dialog.Title>{i18n.t("settings.title")}</Dialog.Title>
+      <Dialog.Description>{i18n.t("settings.description")}</Dialog.Description>
     </Dialog.Header>
 
     <div class="flex flex-col gap-5 py-2">
       <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">テーマ</span>
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.theme")}</span>
         <Tabs.Root
           value={themeStore.mode}
           onValueChange={(v) => themeStore.set(v as ThemeMode)}
         >
           <Tabs.List class="grid w-full grid-cols-3">
-            <Tabs.Trigger value="system">システム</Tabs.Trigger>
-            <Tabs.Trigger value="light">ライト</Tabs.Trigger>
-            <Tabs.Trigger value="dark">ダーク</Tabs.Trigger>
+            <Tabs.Trigger value="system">{i18n.t("settings.system")}</Tabs.Trigger>
+            <Tabs.Trigger value="light">{i18n.t("settings.light")}</Tabs.Trigger>
+            <Tabs.Trigger value="dark">{i18n.t("settings.dark")}</Tabs.Trigger>
           </Tabs.List>
         </Tabs.Root>
       </div>
 
       <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.accent")}</span>
+        <Select.Root
+          type="single"
+          value={themeStore.accent}
+          onValueChange={(v) => {
+            if (v) themeStore.setAccent(v as AccentColor);
+          }}
+        >
+          <Select.Trigger class="w-full" aria-label={i18n.t("settings.accentAria")}>
+            {i18n.t(`accent.${themeStore.accent}`)}
+          </Select.Trigger>
+          <Select.Content>
+            <Select.Group>
+              {#each ACCENT_OPTIONS as opt (opt.value)}
+                <Select.Item value={opt.value} label={i18n.t(`accent.${opt.value}`)}>
+                  {i18n.t(`accent.${opt.value}`)}
+                </Select.Item>
+              {/each}
+            </Select.Group>
+          </Select.Content>
+        </Select.Root>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.font")}</span>
+        <Select.Root
+          type="single"
+          value={themeStore.fontFamily}
+          onValueChange={(v) => {
+            if (v) themeStore.setFontFamily(v as ReadingFont);
+          }}
+        >
+          <Select.Trigger class="w-full" aria-label={i18n.t("settings.fontAria")}>
+            {i18n.t(`font.${themeStore.fontFamily}`)}
+          </Select.Trigger>
+          <Select.Content>
+            <Select.Group>
+              {#each FONT_OPTIONS as opt (opt.value)}
+                <Select.Item value={opt.value} label={i18n.t(`font.${opt.value}`)}>
+                  {i18n.t(`font.${opt.value}`)}
+                </Select.Item>
+              {/each}
+            </Select.Group>
+          </Select.Content>
+        </Select.Root>
+      </div>
+
+      <div class="flex flex-col gap-2">
         <div class="flex items-center justify-between">
-          <span class="text-xs font-medium text-muted-foreground">文字サイズ</span>
+          <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.fontSize")}</span>
           <span class="text-xs text-muted-foreground tabular-nums">{themeStore.fontSize}px</span>
         </div>
         <input
@@ -1199,20 +1551,70 @@
           max="24"
           step="1"
           value={themeStore.fontSize}
-          aria-label="文字サイズ"
+          aria-label={i18n.t("settings.fontSizeAria")}
           class="h-2 w-full cursor-pointer accent-primary"
           oninput={(e) => themeStore.setFontSize(Number(e.currentTarget.value))}
         />
       </div>
 
       <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">表示言語</span>
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.labels")}</span>
+        <Select.Root
+          type="single"
+          value={themeStore.labelMode}
+          onValueChange={(v) => {
+            if (v) themeStore.setLabelMode(v as LabelMode);
+          }}
+        >
+          <Select.Trigger class="w-full" aria-label={i18n.t("settings.labelsAria")}>
+            {i18n.t(`label.${themeStore.labelMode}`)}
+          </Select.Trigger>
+          <Select.Content>
+            <Select.Group>
+              {#each LABEL_MODE_OPTIONS as opt (opt.value)}
+                <Select.Item value={opt.value} label={i18n.t(`label.${opt.value}`)}>
+                  {i18n.t(`label.${opt.value}`)}
+                </Select.Item>
+              {/each}
+            </Select.Group>
+          </Select.Content>
+        </Select.Root>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.muted")}</span>
+        {#if mutedActors.length === 0}
+          <p class="text-xs text-muted-foreground">{i18n.t("settings.mutedEmpty")}</p>
+        {:else}
+          <ul class="flex flex-col divide-y divide-border rounded-md border border-border">
+            {#each mutedActors as actor (actor.did)}
+              <li class="flex items-center justify-between gap-2 px-3 py-2">
+                <span class="truncate text-xs">
+                  {actor.handle ? `@${actor.handle}` : actor.did}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  class="h-7 shrink-0 px-2 text-xs"
+                  onclick={() => void handleUnmute(actor.did)}
+                >
+                  {i18n.t("settings.unmute")}
+                </Button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.language")}</span>
         <Select.Root
           type="single"
           value={i18n.locale}
           onValueChange={(v) => i18n.set(v as Locale)}
         >
-          <Select.Trigger class="w-full" aria-label="表示言語">
+          <Select.Trigger class="w-full" aria-label={i18n.t("settings.languageAria")}>
             {LOCALE_OPTIONS.find((o) => o.value === i18n.locale)?.label ?? i18n.locale}
           </Select.Trigger>
           <Select.Content>
@@ -1226,11 +1628,77 @@
           </Select.Content>
         </Select.Root>
       </div>
+
+      <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.export")}</span>
+        <div class="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={transferring}
+            onclick={() => void handleExport("zip")}
+          >
+            Markdown ZIP
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={transferring}
+            onclick={() => void handleExport("json")}
+          >
+            JSON
+          </Button>
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.import")}</span>
+        <div class="flex flex-wrap items-center gap-2">
+          <Select.Root
+            type="single"
+            value={transferSource}
+            onValueChange={(v) => {
+              if (v) transferSource = v;
+            }}
+          >
+            <Select.Trigger size="sm" class="w-36 text-xs" aria-label={i18n.t("settings.importSource")}>
+              {transferSource}
+            </Select.Trigger>
+            <Select.Content>
+              <Select.Group>
+                <Select.Item value="markdown" label="Markdown">Markdown</Select.Item>
+                <Select.Item value="wordpress" label="WordPress WXR">WordPress WXR</Select.Item>
+                <Select.Item value="rss" label="RSS">RSS</Select.Item>
+                <Select.Item value="atom" label="Atom">Atom</Select.Item>
+                <Select.Item value="whitewind" label="WhiteWind">WhiteWind</Select.Item>
+              </Select.Group>
+            </Select.Content>
+          </Select.Root>
+          <Input
+            placeholder={i18n.t("settings.importPlaceholder")}
+            class="h-8 min-w-0 flex-1 text-xs"
+            bind:value={transferPath}
+          />
+          <Button
+            type="button"
+            size="sm"
+            disabled={transferring || !transferPath.trim()}
+            onclick={() => void handleImport()}
+          >
+            {i18n.t("settings.importAction")}
+          </Button>
+        </div>
+        {#if transferStatus}
+          <p class="break-all text-xs text-muted-foreground">{transferStatus}</p>
+        {/if}
+      </div>
     </div>
 
     <Dialog.Footer>
       <Button type="button" variant="outline" onclick={() => (settingsDialogOpen = false)}>
-        閉じる
+        {i18n.t("action.close")}
       </Button>
     </Dialog.Footer>
   </Dialog.Content>

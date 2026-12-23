@@ -18,6 +18,16 @@ export interface DocumentRecord {
   bookmarked_at: string | null;
   scroll_position: number;
   synced_at: string;
+  content_length: number;
+  content_type: string | null;
+  labels_json: string | null;
+}
+
+export interface MutedActor {
+  did: string;
+  handle: string | null;
+  muted_at: string;
+  source: string;
 }
 
 export interface DocumentFilter {
@@ -55,7 +65,20 @@ export interface DraftRecord {
   slug: string | null;
   body_markdown: string;
   tags_json: string | null;
+  description: string | null;
+  cover_image_json: string | null;
+  scheduled_at: string | null;
   updated_at: string;
+}
+
+export interface DraftVersion {
+  id: string;
+  draft_id: string;
+  title: string;
+  slug: string | null;
+  body_markdown: string;
+  tags_json: string | null;
+  created_at: string;
 }
 
 export interface DraftInput {
@@ -66,4 +89,7 @@ export interface DraftInput {
   slug?: string | null;
   body_markdown: string;
   tags_json?: string | null;
+  description?: string | null;
+  cover_image_json?: string | null;
+  scheduled_at?: string | null;
 }

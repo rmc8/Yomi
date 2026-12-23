@@ -26,7 +26,22 @@ pub struct DraftRecord {
     pub slug: Option<String>,
     pub body_markdown: String,
     pub tags_json: Option<String>,
+    pub description: Option<String>,
+    pub cover_image_json: Option<String>,
+    pub scheduled_at: Option<String>,
     pub updated_at: String,
+}
+
+/// A saved snapshot of a draft for local version history.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DraftVersion {
+    pub id: String,
+    pub draft_id: String,
+    pub title: String,
+    pub slug: Option<String>,
+    pub body_markdown: String,
+    pub tags_json: Option<String>,
+    pub created_at: String,
 }
 
 /// Input payload for creating or updating a local draft.
@@ -39,6 +54,12 @@ pub struct DraftInput {
     pub slug: Option<String>,
     pub body_markdown: String,
     pub tags_json: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub cover_image_json: Option<String>,
+    #[serde(default)]
+    pub scheduled_at: Option<String>,
 }
 
 /// Summary and content record for a cached `site.standard.document`.
@@ -63,6 +84,18 @@ pub struct DocumentRecord {
     pub bookmarked_at: Option<String>,
     pub scroll_position: f64,
     pub synced_at: String,
+    pub content_length: i64,
+    pub content_type: Option<String>,
+    pub labels_json: Option<String>,
+}
+
+/// A locally muted actor.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MutedActor {
+    pub did: String,
+    pub handle: Option<String>,
+    pub muted_at: String,
+    pub source: String,
 }
 
 /// Filter options for listing or searching cached documents.
@@ -129,6 +162,9 @@ impl Database {
         let _ = conn.execute("ALTER TABLE documents ADD COLUMN author_handle TEXT", []);
         // Safe migration for existing databases created before `cover_image_url`.
         let _ = conn.execute("ALTER TABLE documents ADD COLUMN cover_image_url TEXT", []);
+        // Safe migrations for existing drafts tables.
+        let _ = conn.execute("ALTER TABLE drafts ADD COLUMN description TEXT", []);
+        let _ = conn.execute("ALTER TABLE drafts ADD COLUMN cover_image_json TEXT", []);
         Ok(())
     }
 
@@ -232,8 +268,10 @@ impl Database {
         let mut sql = String::from(
             "SELECT uri, author_did, author_handle, site_ref, source_domain, title, canonical_url,
                     description, NULL AS text_content, NULL AS extracted_html, published_at, lang, tags_json,
-                    is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at, cover_image_url
-             FROM documents WHERE 1=1",
+                    is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at,
+                    COALESCE(LENGTH(text_content), LENGTH(extracted_html), 0) AS content_length,
+                    cover_image_url, content_type, labels_json
+             FROM documents WHERE 1=1 AND author_did NOT IN (SELECT did FROM muted_actors)",
         );
 
         let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
@@ -282,6 +320,89 @@ impl Database {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Fetches cached document summaries for the given URIs, preserving the input order.
+    ///
+    /// Applies the same filters as [`Self::list_documents`] but leaves ordering to the caller
+    /// (used to preserve remote search relevance order).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn list_documents_by_uris(
+        &self,
+        uris: &[String],
+        filter: &DocumentFilter,
+    ) -> Result<Vec<DocumentRecord>, AppError> {
+        if uris.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let placeholders = std::iter::repeat("?")
+            .take(uris.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut sql = format!(
+            "SELECT uri, author_did, author_handle, site_ref, source_domain, title, canonical_url,
+                    description, NULL AS text_content, NULL AS extracted_html, published_at, lang, tags_json,
+                    is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at,
+                    COALESCE(LENGTH(text_content), LENGTH(extracted_html), 0) AS content_length,
+                    cover_image_url, content_type, labels_json
+             FROM documents WHERE uri IN ({placeholders})
+               AND author_did NOT IN (SELECT did FROM muted_actors)"
+        );
+
+        let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = uris
+            .iter()
+            .map(|uri| Box::new(uri.clone()) as Box<dyn rusqlite::ToSql>)
+            .collect();
+
+        if filter.only_unread.unwrap_or(false) {
+            sql.push_str(" AND is_read = 0");
+        }
+        if filter.only_bookmarked.unwrap_or(false) {
+            sql.push_str(" AND is_bookmarked = 1");
+        }
+        match filter.scope.as_deref() {
+            Some("following") => {
+                sql.push_str(" AND author_did IN (SELECT author_did FROM publications)");
+            }
+            Some("discover") => {
+                sql.push_str(" AND author_did NOT IN (SELECT author_did FROM publications)");
+            }
+            _ => {}
+        }
+        if !filter.include_future.unwrap_or(false) {
+            sql.push_str(" AND published_at <= ?");
+            params_vec.push(Box::new(Utc::now().to_rfc3339()));
+        }
+        if let Some(author_did) = &filter.author_did {
+            if !author_did.trim().is_empty() {
+                sql.push_str(" AND author_did = ?");
+                params_vec.push(Box::new(author_did.trim().to_string()));
+            }
+        }
+        if let Some(lang) = &filter.lang {
+            if !lang.trim().is_empty() {
+                sql.push_str(" AND lang = ?");
+                params_vec.push(Box::new(lang.trim().to_string()));
+            }
+        }
+
+        let param_refs: Vec<&dyn rusqlite::ToSql> =
+            params_vec.iter().map(std::convert::AsRef::as_ref).collect();
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(param_refs.as_slice(), map_document)?;
+        let mut by_uri = std::collections::HashMap::new();
+        for row in rows {
+            let doc = row?;
+            by_uri.insert(doc.uri.clone(), doc);
+        }
+        Ok(uris
+            .iter()
+            .filter_map(|uri| by_uri.remove(uri))
+            .collect())
+    }
+
     /// Searches cached documents using FTS5 trigram for queries >= 3 chars and `LIKE` otherwise.
     ///
     /// # Errors
@@ -310,19 +431,25 @@ impl Database {
             let sql = if now_cutoff.is_some() {
                 "SELECT d.uri, d.author_did, d.author_handle, d.site_ref, d.source_domain, d.title, d.canonical_url,
                         d.description, NULL AS text_content, NULL AS extracted_html, d.published_at, d.lang, d.tags_json,
-                        d.is_read, d.is_bookmarked, d.bookmarked_at, d.scroll_position, d.synced_at
+                        d.is_read, d.is_bookmarked, d.bookmarked_at, d.scroll_position, d.synced_at,
+                        COALESCE(LENGTH(d.text_content), LENGTH(d.extracted_html), 0) AS content_length,
+                        NULL AS cover_image_url, d.content_type, d.labels_json
                  FROM documents d
                  INNER JOIN documents_fts f ON d.uri = f.uri
                  WHERE documents_fts MATCH ?1 AND d.published_at <= ?2
+                   AND d.author_did NOT IN (SELECT did FROM muted_actors)
                  ORDER BY datetime(d.published_at) DESC
                  LIMIT ?3"
             } else {
                 "SELECT d.uri, d.author_did, d.author_handle, d.site_ref, d.source_domain, d.title, d.canonical_url,
                         d.description, NULL AS text_content, NULL AS extracted_html, d.published_at, d.lang, d.tags_json,
-                        d.is_read, d.is_bookmarked, d.bookmarked_at, d.scroll_position, d.synced_at
+                        d.is_read, d.is_bookmarked, d.bookmarked_at, d.scroll_position, d.synced_at,
+                        COALESCE(LENGTH(d.text_content), LENGTH(d.extracted_html), 0) AS content_length,
+                        NULL AS cover_image_url, d.content_type, d.labels_json
                  FROM documents d
                  INNER JOIN documents_fts f ON d.uri = f.uri
                  WHERE documents_fts MATCH ?1
+                   AND d.author_did NOT IN (SELECT did FROM muted_actors)
                  ORDER BY datetime(d.published_at) DESC
                  LIMIT ?2"
             };
@@ -339,24 +466,30 @@ impl Database {
             let sql = if now_cutoff.is_some() {
                 "SELECT uri, author_did, author_handle, site_ref, source_domain, title, canonical_url,
                         description, NULL AS text_content, NULL AS extracted_html, published_at, lang, tags_json,
-                        is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
+                        is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at,
+                        COALESCE(LENGTH(text_content), LENGTH(extracted_html), 0) AS content_length,
+                        NULL AS cover_image_url, content_type, labels_json
                  FROM documents
                  WHERE (title LIKE ?1
                     OR description LIKE ?1
                     OR text_content LIKE ?1
                     OR tags_json LIKE ?1)
                    AND published_at <= ?2
+                   AND author_did NOT IN (SELECT did FROM muted_actors)
                  ORDER BY datetime(published_at) DESC
                  LIMIT ?3"
             } else {
                 "SELECT uri, author_did, author_handle, site_ref, source_domain, title, canonical_url,
                         description, NULL AS text_content, NULL AS extracted_html, published_at, lang, tags_json,
-                        is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
+                        is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at,
+                        COALESCE(LENGTH(text_content), LENGTH(extracted_html), 0) AS content_length,
+                        NULL AS cover_image_url, content_type, labels_json
                  FROM documents
-                 WHERE title LIKE ?1
+                 WHERE (title LIKE ?1
                     OR description LIKE ?1
                     OR text_content LIKE ?1
-                    OR tags_json LIKE ?1
+                    OR tags_json LIKE ?1)
+                   AND author_did NOT IN (SELECT did FROM muted_actors)
                  ORDER BY datetime(published_at) DESC
                  LIMIT ?2"
             };
@@ -384,7 +517,9 @@ impl Database {
             .query_row(
                 "SELECT uri, author_did, author_handle, site_ref, source_domain, title, canonical_url,
                         description, text_content, extracted_html, published_at, lang, tags_json,
-                        is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at, cover_image_url
+                        is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at,
+                        COALESCE(LENGTH(text_content), LENGTH(extracted_html), 0) AS content_length,
+                        cover_image_url, content_type, labels_json
                  FROM documents WHERE uri = ?1",
                 params![uri],
                 map_document,
@@ -405,14 +540,20 @@ impl Database {
             .query_row(
                 "SELECT uri, author_did, author_handle, site_ref, source_domain, title, canonical_url,
                         description, text_content, extracted_html, published_at, lang, tags_json,
-                        is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at
-                 FROM documents ORDER BY RANDOM() LIMIT 1",
+                        is_read, is_bookmarked, bookmarked_at, scroll_position, synced_at,
+                        COALESCE(LENGTH(text_content), LENGTH(extracted_html), 0) AS content_length,
+                        cover_image_url, content_type, labels_json
+                 FROM documents
+                 WHERE author_did NOT IN (SELECT did FROM muted_actors)
+                 ORDER BY RANDOM() LIMIT 1",
                 [],
                 map_document,
             )
             .optional()?;
 
-        record.ok_or_else(|| AppError::NotFound("no documents cached".to_string()))
+        record.ok_or_else(|| {
+            AppError::NotFound(crate::i18n::tf("error.no_documents_cached", &[]))
+        })
     }
 
     /// Updates read state for a document.
@@ -557,6 +698,58 @@ impl Database {
         Ok(())
     }
 
+    /// Lists locally muted actors.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn list_muted_actors(&self) -> Result<Vec<MutedActor>, AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let mut stmt = conn.prepare(
+            "SELECT did, handle, muted_at, source
+             FROM muted_actors ORDER BY muted_at DESC",
+        )?;
+        let mapped = stmt.query_map([], |row| {
+            Ok(MutedActor {
+                did: row.get(0)?,
+                handle: row.get(1)?,
+                muted_at: row.get(2)?,
+                source: row.get(3)?,
+            })
+        })?;
+        mapped.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Adds an actor to the mute list.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn add_muted_actor(&self, did: &str, handle: Option<&str>) -> Result<(), AppError> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        conn.execute(
+            "INSERT INTO muted_actors (did, handle, muted_at, source)
+             VALUES (?1, ?2, ?3, 'local')
+             ON CONFLICT(did) DO UPDATE SET
+                handle = COALESCE(excluded.handle, muted_actors.handle),
+                muted_at = excluded.muted_at",
+            params![did, handle, now],
+        )?;
+        Ok(())
+    }
+
+    /// Removes an actor from the mute list.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn remove_muted_actor(&self, did: &str) -> Result<(), AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        conn.execute("DELETE FROM muted_actors WHERE did = ?1", params![did])?;
+        Ok(())
+    }
+
     /// Lists all local drafts ordered by most recently updated.
     ///
     /// # Errors
@@ -566,7 +759,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
         let mut stmt = conn.prepare(
             "SELECT id, account_did, target_site_ref, remote_uri, title, slug,
-                    body_markdown, tags_json, updated_at
+                    body_markdown, tags_json, description, cover_image_json, scheduled_at, updated_at
              FROM drafts ORDER BY updated_at DESC",
         )?;
         let mapped = stmt.query_map([], |row| {
@@ -579,13 +772,16 @@ impl Database {
                 slug: row.get(5)?,
                 body_markdown: row.get(6)?,
                 tags_json: row.get(7)?,
-                updated_at: row.get(8)?,
+                description: row.get(8)?,
+                cover_image_json: row.get(9)?,
+                scheduled_at: row.get(10)?,
+                updated_at: row.get(11)?,
             })
         })?;
         mapped.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
-    /// Creates or updates a local draft and returns the saved record.
+    /// Creates or updates a local draft, records a version snapshot, and returns the saved record.
     ///
     /// # Errors
     ///
@@ -597,11 +793,21 @@ impl Database {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
-        conn.execute(
+        let mut conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let tx = conn.transaction()?;
+        let remote_uri: Option<String> = tx
+            .query_row(
+                "SELECT remote_uri FROM drafts WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        tx.execute(
             "INSERT INTO drafts (
-                id, account_did, target_site_ref, title, slug, body_markdown, tags_json, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                id, account_did, target_site_ref, remote_uri, title, slug, body_markdown, tags_json,
+                description, cover_image_json, scheduled_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT(id) DO UPDATE SET
                 account_did = excluded.account_did,
                 target_site_ref = excluded.target_site_ref,
@@ -609,11 +815,32 @@ impl Database {
                 slug = excluded.slug,
                 body_markdown = excluded.body_markdown,
                 tags_json = excluded.tags_json,
+                description = excluded.description,
+                cover_image_json = excluded.cover_image_json,
+                scheduled_at = excluded.scheduled_at,
                 updated_at = excluded.updated_at",
             params![
                 id,
                 input.account_did,
                 input.target_site_ref,
+                remote_uri,
+                input.title,
+                input.slug,
+                input.body_markdown,
+                input.tags_json,
+                input.description,
+                input.cover_image_json,
+                input.scheduled_at,
+                now
+            ],
+        )?;
+        tx.execute(
+            "INSERT INTO draft_versions (
+                id, draft_id, title, slug, body_markdown, tags_json, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                uuid::Uuid::new_v4().to_string(),
+                id,
                 input.title,
                 input.slug,
                 input.body_markdown,
@@ -621,17 +848,112 @@ impl Database {
                 now
             ],
         )?;
+        tx.commit()?;
         Ok(DraftRecord {
             id,
             account_did: input.account_did.clone(),
             target_site_ref: input.target_site_ref.clone(),
-            remote_uri: None,
+            remote_uri,
             title: input.title.clone(),
             slug: input.slug.clone(),
             body_markdown: input.body_markdown.clone(),
             tags_json: input.tags_json.clone(),
+            description: input.description.clone(),
+            cover_image_json: input.cover_image_json.clone(),
+            scheduled_at: input.scheduled_at.clone(),
             updated_at: now,
         })
+    }
+
+    /// Lists version snapshots for a draft, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError`] on lock or SQLite failure.
+    pub fn list_draft_versions(&self, draft_id: &str) -> Result<Vec<DraftVersion>, AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, draft_id, title, slug, body_markdown, tags_json, created_at
+             FROM draft_versions WHERE draft_id = ?1
+             ORDER BY created_at DESC LIMIT 50",
+        )?;
+        let mapped = stmt.query_map(params![draft_id], |row| {
+            Ok(DraftVersion {
+                id: row.get(0)?,
+                draft_id: row.get(1)?,
+                title: row.get(2)?,
+                slug: row.get(3)?,
+                body_markdown: row.get(4)?,
+                tags_json: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })?;
+        mapped.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Restores a draft from a saved version snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::NotFound`] if the version or draft no longer exists.
+    pub fn restore_draft_version(&self, version_id: &str) -> Result<DraftRecord, AppError> {
+        let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
+        let version = conn
+            .query_row(
+                "SELECT draft_id, title, slug, body_markdown, tags_json
+                 FROM draft_versions WHERE id = ?1",
+                params![version_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(|| AppError::NotFound(version_id.to_string()))?;
+        let changed = conn.execute(
+            "UPDATE drafts SET title = ?1, slug = ?2, body_markdown = ?3, tags_json = ?4, updated_at = ?5
+             WHERE id = ?6",
+            params![
+                version.1,
+                version.2,
+                version.3,
+                version.4,
+                Utc::now().to_rfc3339(),
+                version.0
+            ],
+        )?;
+        if changed == 0 {
+            return Err(AppError::NotFound(version.0));
+        }
+        let draft_id = version.0;
+        conn.query_row(
+            "SELECT id, account_did, target_site_ref, remote_uri, title, slug,
+                    body_markdown, tags_json, description, cover_image_json, scheduled_at, updated_at
+             FROM drafts WHERE id = ?1",
+            params![draft_id],
+            |row| {
+                Ok(DraftRecord {
+                    id: row.get(0)?,
+                    account_did: row.get(1)?,
+                    target_site_ref: row.get(2)?,
+                    remote_uri: row.get(3)?,
+                    title: row.get(4)?,
+                    slug: row.get(5)?,
+                    body_markdown: row.get(6)?,
+                    tags_json: row.get(7)?,
+                    description: row.get(8)?,
+                    cover_image_json: row.get(9)?,
+                    scheduled_at: row.get(10)?,
+                    updated_at: row.get(11)?,
+                })
+            },
+        )
+        .map_err(Into::into)
     }
 
     /// Deletes a local draft by ID.
@@ -642,6 +964,10 @@ impl Database {
     pub fn delete_draft(&self, id: &str) -> Result<(), AppError> {
         let conn = self.conn.lock().map_err(|_| AppError::Lock)?;
         conn.execute("DELETE FROM drafts WHERE id = ?1", params![id])?;
+        conn.execute(
+            "DELETE FROM draft_versions WHERE draft_id = ?1",
+            params![id],
+        )?;
         Ok(())
     }
 
@@ -727,8 +1053,8 @@ impl Database {
                 "INSERT INTO documents (
                     uri, cid, author_did, author_handle, site_ref, source_domain, title, path, canonical_url,
                     description, content_type, content_json, text_content, published_at, lang,
-                    tags_json, cover_image_url, synced_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+                    tags_json, labels_json, cover_image_url, synced_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
                  ON CONFLICT(uri) DO UPDATE SET
                     cid = excluded.cid,
                     author_handle = COALESCE(excluded.author_handle, documents.author_handle),
@@ -744,6 +1070,7 @@ impl Database {
                     published_at = excluded.published_at,
                     lang = COALESCE(excluded.lang, documents.lang),
                     tags_json = excluded.tags_json,
+                    labels_json = COALESCE(excluded.labels_json, documents.labels_json),
                     cover_image_url = COALESCE(excluded.cover_image_url, documents.cover_image_url),
                     synced_at = excluded.synced_at",
                 params![
@@ -763,6 +1090,7 @@ impl Database {
                     doc.published_at,
                     doc.lang,
                     doc.tags_json,
+                    doc.labels_json,
                     doc.cover_image_url,
                     now
                 ],
@@ -796,8 +1124,8 @@ impl Database {
             "INSERT INTO documents (
                 uri, cid, author_did, site_ref, source_domain, title, path, canonical_url,
                 description, content_type, content_json, text_content, published_at, lang,
-                tags_json, synced_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                tags_json, labels_json, synced_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
              ON CONFLICT(uri) DO UPDATE SET
                 cid = excluded.cid,
                 site_ref = excluded.site_ref,
@@ -812,6 +1140,7 @@ impl Database {
                 published_at = excluded.published_at,
                 lang = COALESCE(excluded.lang, documents.lang),
                 tags_json = excluded.tags_json,
+                labels_json = COALESCE(excluded.labels_json, documents.labels_json),
                 synced_at = excluded.synced_at",
             params![
                 doc.uri,
@@ -829,6 +1158,7 @@ impl Database {
                 doc.published_at,
                 doc.lang,
                 doc.tags_json,
+                doc.labels_json,
                 now
             ],
         )?;
@@ -895,7 +1225,10 @@ fn map_document(row: &Row<'_>) -> rusqlite::Result<DocumentRecord> {
         bookmarked_at: row.get(15)?,
         scroll_position: row.get(16)?,
         synced_at: row.get(17)?,
-        cover_image_url: row.get(18).ok().flatten(),
+        content_length: row.get(18)?,
+        cover_image_url: row.get(19).ok().flatten(),
+        content_type: row.get(20).ok().flatten(),
+        labels_json: row.get(21).ok().flatten(),
     })
 }
 
@@ -928,6 +1261,35 @@ mod tests {
         db.seed_mock_data_if_empty()?;
         let hits = db.search_documents("本", &DocumentFilter::default())?;
         assert_eq!(hits.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn list_documents_by_uris_should_preserve_order_and_filter() -> Result<(), AppError> {
+        let db = Database::open_in_memory()?;
+        db.seed_mock_data_if_empty()?;
+        let uris = vec![
+            "at://did:plc:mock3/site.standard.document/3yomi00003".to_string(),
+            "at://did:plc:mock2/site.standard.document/3yomi00002".to_string(),
+            "at://did:plc:mock1/site.standard.document/3yomi00001".to_string(),
+            "at://did:plc:mock1/site.standard.document/missing".to_string(),
+        ];
+        let ordered = db.list_documents_by_uris(&uris, &DocumentFilter::default())?;
+        assert_eq!(ordered.len(), 3);
+        assert_eq!(ordered[0].uri, uris[0]);
+        assert_eq!(ordered[1].uri, uris[1]);
+        assert_eq!(ordered[2].uri, uris[2]);
+
+        let japanese = db.list_documents_by_uris(
+            &uris,
+            &DocumentFilter {
+                lang: Some("ja".to_string()),
+                ..DocumentFilter::default()
+            },
+        )?;
+        assert_eq!(japanese.len(), 2);
+        assert_eq!(japanese[0].uri, uris[1]);
+        assert_eq!(japanese[1].uri, uris[2]);
         Ok(())
     }
 

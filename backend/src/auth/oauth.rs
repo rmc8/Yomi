@@ -1,36 +1,48 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::path::Path;
 use std::sync::Arc;
 
-use atrium_api::agent::SessionManager;
+use atrium_api::agent::{Agent, SessionManager};
+use atrium_api::types::string::Did;
 use atrium_identity::did::{CommonDidResolver, CommonDidResolverConfig, DEFAULT_PLC_DIRECTORY_URL};
 use atrium_identity::handle::{
     AtprotoHandleResolver, AtprotoHandleResolverConfig, DohDnsTxtResolver, DohDnsTxtResolverConfig,
 };
-use atrium_oauth::store::session::MemorySessionStore;
 use atrium_oauth::store::state::MemoryStateStore;
 use atrium_oauth::{
     AtprotoClientMetadata, AuthMethod, AuthorizeOptions, CallbackOptions, CallbackParams,
-    GrantType, KnownScope, OAuthClient, OAuthClientConfig, OAuthResolverConfig, Scope,
+    DefaultHttpClient, GrantType, KnownScope, OAuthClient, OAuthClientConfig, OAuthResolverConfig,
+    OAuthSession, Scope,
 };
 use atrium_xrpc_client::reqwest::ReqwestClient;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::auth::oauth_store::KeychainOAuthStore;
 use crate::error::AppError;
 
 const DOH_SERVICE_URL: &str = "https://cloudflare-dns.com/dns-query";
 /// Bluesky entryway used as the default authorization server for handle-less login.
 pub const OAUTH_ENTRYWAY: &str = "https://bsky.social";
-/// Portless loopback redirect URI embedded in the stable OAuth `client_id` (RFC 8252).
-const CLIENT_REDIRECT_URI: &str = "http://127.0.0.1/callback";
+/// Fixed loopback redirect URI so the OAuth `client_id` stays stable across launches.
+const CLIENT_REDIRECT_URI: &str = "http://127.0.0.1:49231/callback";
+const CLIENT_REDIRECT_ADDR: &str = "127.0.0.1:49231";
 
 /// Concrete `atrium_oauth::OAuthClient` type used by Yomi's loopback native flow.
 pub type YomiOAuthClient = OAuthClient<
     MemoryStateStore,
-    MemorySessionStore,
+    KeychainOAuthStore,
     CommonDidResolver<ReqwestClient>,
     AtprotoHandleResolver<DohDnsTxtResolver<ReqwestClient>, ReqwestClient>,
+>;
+
+/// Concrete authenticated OAuth session type.
+pub type YomiOAuthSession = OAuthSession<
+    DefaultHttpClient,
+    CommonDidResolver<ReqwestClient>,
+    AtprotoHandleResolver<DohDnsTxtResolver<ReqwestClient>, ReqwestClient>,
+    KeychainOAuthStore,
 >;
 
 fn scopes() -> Vec<Scope> {
@@ -66,7 +78,10 @@ pub fn loopback_client_id() -> String {
 /// # Errors
 ///
 /// Returns [`AppError::Network`] if the OAuth client configuration fails.
-pub fn build_oauth_client(redirect_uri: &str) -> Result<YomiOAuthClient, AppError> {
+pub fn build_oauth_client(
+    redirect_uri: &str,
+    fallback_dir: &Path,
+) -> Result<YomiOAuthClient, AppError> {
     let http_client = Arc::new(ReqwestClient::new(DEFAULT_PLC_DIRECTORY_URL));
     let resolver = OAuthResolverConfig {
         did_resolver: CommonDidResolver::new(CommonDidResolverConfig {
@@ -103,45 +118,34 @@ pub fn build_oauth_client(redirect_uri: &str) -> Result<YomiOAuthClient, AppErro
         keys: None,
         resolver,
         state_store: MemoryStateStore::default(),
-        session_store: MemorySessionStore::default(),
+        session_store: KeychainOAuthStore::new(fallback_dir),
     })
     .map_err(|err| AppError::Network(format!("oauth client init failed: {err}")))
 }
 
-/// Generates an OAuth 2.1 authorization URL for the given handle or entryway.
+/// Restores a persisted OAuth session for `did` and wraps it in an atrium agent.
 ///
 /// # Errors
 ///
-/// Returns [`AppError::Network`] if client initialization or PAR request fails.
-pub async fn start_authorize(handle_or_entryway: &str) -> Result<String, AppError> {
-    let client = build_oauth_client(CLIENT_REDIRECT_URI)?;
-    let target = {
-        let trimmed = handle_or_entryway.trim().trim_start_matches('@');
-        if trimmed.is_empty() {
-            OAUTH_ENTRYWAY
-        } else {
-            trimmed
-        }
-    };
-    let url = client
-        .authorize(
-            target,
-            AuthorizeOptions {
-                scopes: scopes(),
-                ..Default::default()
-            },
-        )
+/// Returns [`AppError`] if the session is missing, expired beyond refresh, or the network fails.
+pub async fn restore_oauth_agent(
+    did: &str,
+    fallback_dir: &Path,
+) -> Result<Agent<YomiOAuthSession>, AppError> {
+    let client = build_oauth_client(CLIENT_REDIRECT_URI, fallback_dir)?;
+    let did_value = Did::new(did.to_string())
+        .map_err(|err| AppError::InvalidInput(format!("invalid DID: {err}")))?;
+    let session = client
+        .restore(&did_value)
         .await
-        .map_err(|err| AppError::Network(format!("oauth authorize failed: {err}")))?;
-    Ok(url)
+        .map_err(|err| AppError::Network(format!("oauth session restore failed: {err}")))?;
+    Ok(Agent::new(session))
 }
 
 /// Result returned when an OAuth 2.1 loopback login completes.
 #[derive(Debug, Clone)]
 pub struct OAuthLoginResult {
     pub did: String,
-    pub handle: String,
-    pub pds_url: String,
 }
 
 fn parse_callback_query(request_line: &str) -> CallbackParams {
@@ -175,16 +179,14 @@ fn parse_callback_query(request_line: &str) -> CallbackParams {
 pub async fn login_with_oauth(
     app: &AppHandle,
     handle_or_entryway: &str,
+    fallback_dir: &Path,
+    locale: Option<&str>,
 ) -> Result<OAuthLoginResult, AppError> {
-    let listener = TcpListener::bind("127.0.0.1:0")
+    let listener = TcpListener::bind(CLIENT_REDIRECT_ADDR)
         .map_err(|err| AppError::Network(format!("loopback bind failed: {err}")))?;
-    let port = listener
-        .local_addr()
-        .map_err(|err| AppError::Network(format!("loopback addr failed: {err}")))?
-        .port();
-    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+    let redirect_uri = CLIENT_REDIRECT_URI.to_string();
 
-    let client = build_oauth_client(&redirect_uri)?;
+    let client = build_oauth_client(&redirect_uri, fallback_dir)?;
     let target = {
         let trimmed = handle_or_entryway.trim().trim_start_matches('@');
         if trimmed.is_empty() {
@@ -210,6 +212,15 @@ pub async fn login_with_oauth(
         .map_err(|err| AppError::Network(format!("failed to open browser: {err}")))?;
     let _ = tauri::Emitter::emit(app, "oauth-authorize-url", &auth_url);
 
+    let lang = locale.map_or_else(crate::i18n::html_lang, crate::i18n::html_lang_for);
+    let title = locale.map_or_else(
+        || crate::i18n::tf("oauth.complete_title", &[]),
+        |value| crate::i18n::tf_for(value, "oauth.complete_title", &[]),
+    );
+    let message = locale.map_or_else(
+        || crate::i18n::tf("oauth.complete_body", &[]),
+        |value| crate::i18n::tf_for(value, "oauth.complete_body", &[]),
+    );
     let params = tokio::task::spawn_blocking(move || -> Result<CallbackParams, AppError> {
         let (mut stream, _) = listener
             .accept()
@@ -222,7 +233,9 @@ pub async fn login_with_oauth(
         let first_line = req.lines().next().unwrap_or("");
         let parsed = parse_callback_query(first_line);
 
-        let body = "<!doctype html><html lang=\"ja\"><meta charset=\"utf-8\"><title>Yomi</title><body style=\"font-family:system-ui;padding:3rem;text-align:center\"><h2>ログインが完了しました</h2><p>このタブを閉じて Yomi に戻ってください。</p></body></html>";
+        let body = format!(
+            "<!doctype html><html lang=\"{lang}\"><meta charset=\"utf-8\"><title>Yomi</title><body style=\"font-family:system-ui;padding:3rem;text-align:center\"><h2>{title}</h2><p>{message}</p></body></html>"
+        );
         let resp = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
@@ -240,18 +253,11 @@ pub async fn login_with_oauth(
     let did = session
         .did()
         .await
-        .map_or_else(String::new, |d| d.to_string());
-    let handle = if target.starts_with("https://") {
-        did.clone()
-    } else {
-        target.to_string()
-    };
+        .map(|d| d.to_string())
+        .filter(|d| !d.is_empty())
+        .ok_or_else(|| AppError::Network("oauth session has no DID".to_string()))?;
 
-    Ok(OAuthLoginResult {
-        did,
-        handle,
-        pds_url: OAUTH_ENTRYWAY.to_string(),
-    })
+    Ok(OAuthLoginResult { did })
 }
 
 #[cfg(test)]
@@ -259,10 +265,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn loopback_client_id_should_include_portless_redirect_and_scopes() {
+    fn loopback_client_id_should_include_fixed_redirect_and_scopes() {
         let id = loopback_client_id();
         assert!(id.starts_with("http://localhost?"));
-        assert!(id.contains("redirect_uri=http%3A%2F%2F127.0.0.1%2Fcallback"));
+        assert!(id.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A49231%2Fcallback"));
         assert!(id.contains("atproto"));
     }
 }

@@ -27,6 +27,10 @@ pub enum AppError {
     /// Invalid or disallowed URL.
     #[error("invalid url: {0}")]
     InvalidUrl(String),
+
+    /// Invalid user input or unsupported record state.
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
 }
 
 /// Serializable IPC error payload (`{ code, message }`).
@@ -49,6 +53,7 @@ impl AppError {
             Self::Io(_) => "IO_ERROR",
             Self::Network(_) => "NETWORK_ERROR",
             Self::InvalidUrl(_) => "INVALID_URL",
+            Self::InvalidInput(_) => "INVALID_INPUT",
         }
     }
 }

@@ -1,8 +1,19 @@
 pub mod oauth;
+pub mod oauth_store;
 pub mod session_store;
 
+use atrium_api::agent::Agent;
+use jacquard_api::com_atproto::repo::create_record::CreateRecord;
+use jacquard_api::com_atproto::repo::delete_record::DeleteRecord;
+use jacquard_api::com_atproto::repo::get_record::GetRecord;
+use jacquard_api::com_atproto::repo::put_record::PutRecord;
+use jacquard_api::com_atproto::repo::upload_blob::UploadBlob;
+use jacquard_api::com_atproto::server::create_session::CreateSession;
+use jacquard_common::DefaultStr;
 use serde::{Deserialize, Serialize};
 
+use crate::atproto::xrpc;
+use crate::auth::oauth::YomiOAuthSession;
 use crate::error::AppError;
 
 /// Authenticated account summary exposed to the frontend (never includes tokens/passwords).
@@ -15,22 +26,6 @@ pub struct AccountSummary {
     pub is_active: bool,
 }
 
-#[derive(Debug, Serialize)]
-struct CreateSessionRequest<'a> {
-    identifier: &'a str,
-    password: &'a str,
-}
-
-#[derive(Debug, Deserialize)]
-struct CreateSessionResponse {
-    did: String,
-    handle: String,
-    #[serde(rename = "accessJwt")]
-    access_jwt: String,
-    #[serde(rename = "refreshJwt")]
-    refresh_jwt: String,
-}
-
 /// Stored session payload serialized into the OS keychain.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredSession {
@@ -39,6 +34,269 @@ pub struct StoredSession {
     pub pds_url: String,
     pub access_jwt: String,
     pub refresh_jwt: String,
+}
+
+/// Authenticated client used for repository writes (App Password or OAuth session).
+pub enum AuthClient {
+    /// App Password session authenticated with a bearer JWT.
+    AppPassword {
+        http: reqwest::Client,
+        session: StoredSession,
+    },
+    /// OAuth 2.1 session with DPoP via atrium's agent.
+    OAuth {
+        did: String,
+        pds_url: String,
+        agent: Agent<YomiOAuthSession>,
+    },
+}
+
+/// Result of uploading an inline article image and creating its retention record.
+#[derive(Debug, Clone, Serialize)]
+pub struct UploadedImage {
+    /// Public PDS URL usable in Markdown image syntax.
+    pub url: String,
+    /// PDS blob reference (`$type: blob`, `ref`, `mimeType`, `size`).
+    pub blob: serde_json::Value,
+    /// Companion `app.yomi.image` record that keeps the blob referenced and public.
+    pub record_uri: String,
+}
+
+impl AuthClient {
+    /// Returns the authenticated account's DID.
+    #[must_use]
+    pub fn did(&self) -> &str {
+        match self {
+            Self::AppPassword { session, .. } => &session.did,
+            Self::OAuth { did, .. } => did,
+        }
+    }
+
+    /// Returns the authenticated account's PDS base URL.
+    #[must_use]
+    pub fn pds_url(&self) -> &str {
+        match self {
+            Self::AppPassword { session, .. } => &session.pds_url,
+            Self::OAuth { pds_url, .. } => pds_url,
+        }
+    }
+
+    async fn create_record(
+        &self,
+        collection: &str,
+        record: serde_json::Value,
+    ) -> Result<PublishDocumentResult, AppError> {
+        match self {
+            Self::AppPassword { http, session } => {
+                let request: CreateRecord = serde_json::from_value(serde_json::json!({
+                    "repo": session.did,
+                    "collection": collection,
+                    "record": record,
+                }))
+                .map_err(|err| AppError::Network(format!("createRecord encode failed: {err}")))?;
+                let response =
+                    xrpc::send(http, &session.pds_url, &request, Some(&session.access_jwt)).await?;
+                let output = response
+                    .parse::<DefaultStr>()
+                    .map_err(|err| AppError::Network(err.to_string()))?;
+                Ok(PublishDocumentResult {
+                    uri: output.uri.to_string(),
+                    cid: output.cid.to_string(),
+                })
+            }
+            Self::OAuth { did, agent, .. } => {
+                let input = serde_json::from_value(serde_json::json!({
+                    "repo": did,
+                    "collection": collection,
+                    "record": record,
+                }))
+                .map_err(|err| AppError::Network(format!("oauth createRecord encode failed: {err}")))?;
+                let output = agent
+                    .api
+                    .com
+                    .atproto
+                    .repo
+                    .create_record(input)
+                    .await
+                    .map_err(|err| AppError::Network(format!("oauth createRecord failed: {err}")))?;
+                let cid = serde_json::to_value(&output.data.cid)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_default();
+                Ok(PublishDocumentResult {
+                    uri: output.data.uri.clone(),
+                    cid,
+                })
+            }
+        }
+    }
+
+    async fn put_record(
+        &self,
+        collection: &str,
+        rkey: &str,
+        record: serde_json::Value,
+    ) -> Result<PublishDocumentResult, AppError> {
+        match self {
+            Self::AppPassword { http, session } => {
+                let request: PutRecord = serde_json::from_value(serde_json::json!({
+                    "repo": session.did,
+                    "collection": collection,
+                    "rkey": rkey,
+                    "record": record,
+                }))
+                .map_err(|err| AppError::Network(format!("putRecord encode failed: {err}")))?;
+                let response =
+                    xrpc::send(http, &session.pds_url, &request, Some(&session.access_jwt)).await?;
+                let output = response
+                    .parse::<DefaultStr>()
+                    .map_err(|err| AppError::Network(err.to_string()))?;
+                Ok(PublishDocumentResult {
+                    uri: output.uri.to_string(),
+                    cid: output.cid.to_string(),
+                })
+            }
+            Self::OAuth { did, agent, .. } => {
+                let input = serde_json::from_value(serde_json::json!({
+                    "repo": did,
+                    "collection": collection,
+                    "rkey": rkey,
+                    "record": record,
+                }))
+                .map_err(|err| AppError::Network(format!("oauth putRecord encode failed: {err}")))?;
+                let output = agent
+                    .api
+                    .com
+                    .atproto
+                    .repo
+                    .put_record(input)
+                    .await
+                    .map_err(|err| AppError::Network(format!("oauth putRecord failed: {err}")))?;
+                let cid = serde_json::to_value(&output.data.cid)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_default();
+                Ok(PublishDocumentResult {
+                    uri: output.data.uri.clone(),
+                    cid,
+                })
+            }
+        }
+    }
+
+    async fn delete_record(&self, collection: &str, rkey: &str) -> Result<(), AppError> {
+        match self {
+            Self::AppPassword { http, session } => {
+                let request: DeleteRecord = serde_json::from_value(serde_json::json!({
+                    "repo": session.did,
+                    "collection": collection,
+                    "rkey": rkey,
+                }))
+                .map_err(|err| AppError::Network(format!("deleteRecord encode failed: {err}")))?;
+                let response =
+                    xrpc::send(http, &session.pds_url, &request, Some(&session.access_jwt)).await?;
+                response
+                    .parse::<DefaultStr>()
+                    .map_err(|err| AppError::Network(err.to_string()))?;
+                Ok(())
+            }
+            Self::OAuth { did, agent, .. } => {
+                let input = serde_json::from_value(serde_json::json!({
+                    "repo": did,
+                    "collection": collection,
+                    "rkey": rkey,
+                }))
+                .map_err(|err| AppError::Network(format!("oauth deleteRecord encode failed: {err}")))?;
+                agent
+                    .api
+                    .com
+                    .atproto
+                    .repo
+                    .delete_record(input)
+                    .await
+                    .map_err(|err| AppError::Network(format!("oauth deleteRecord failed: {err}")))?;
+                Ok(())
+            }
+        }
+    }
+
+    async fn get_record(&self, collection: &str, rkey: &str) -> Result<serde_json::Value, AppError> {
+        match self {
+            Self::AppPassword { http, session } => {
+                let request: GetRecord = serde_json::from_value(serde_json::json!({
+                    "repo": session.did,
+                    "collection": collection,
+                    "rkey": rkey,
+                }))
+                .map_err(|err| AppError::Network(format!("getRecord encode failed: {err}")))?;
+                let response =
+                    xrpc::send(http, &session.pds_url, &request, Some(&session.access_jwt)).await?;
+                let output = response
+                    .parse::<DefaultStr>()
+                    .map_err(|err| AppError::Network(err.to_string()))?;
+                serde_json::to_value(&output.value)
+                    .map_err(|err| AppError::Network(format!("getRecord decode failed: {err}")))
+            }
+            Self::OAuth { did, agent, .. } => {
+                let params = serde_json::from_value(serde_json::json!({
+                    "repo": did,
+                    "collection": collection,
+                    "rkey": rkey,
+                }))
+                .map_err(|err| AppError::Network(format!("oauth getRecord encode failed: {err}")))?;
+                let output = agent
+                    .api
+                    .com
+                    .atproto
+                    .repo
+                    .get_record(params)
+                    .await
+                    .map_err(|err| AppError::Network(format!("oauth getRecord failed: {err}")))?;
+                serde_json::to_value(&output.data.value)
+                    .map_err(|err| AppError::Network(format!("oauth getRecord decode failed: {err}")))
+            }
+        }
+    }
+
+    async fn upload_blob(
+        &self,
+        bytes: Vec<u8>,
+        mime_type: &str,
+    ) -> Result<serde_json::Value, AppError> {
+        match self {
+            Self::AppPassword { http, session } => {
+                let request = UploadBlob {
+                    body: bytes.into(),
+                };
+                let response = xrpc::send_with_headers(
+                    http,
+                    &session.pds_url,
+                    &request,
+                    Some(&session.access_jwt),
+                    &[("content-type", mime_type)],
+                )
+                .await?;
+                let output = response
+                    .parse::<DefaultStr>()
+                    .map_err(|err| AppError::Network(err.to_string()))?;
+                serde_json::to_value(&output.blob)
+                    .map_err(|err| AppError::Network(format!("uploadBlob decode failed: {err}")))
+            }
+            Self::OAuth { agent, .. } => {
+                let _ = mime_type;
+                let output = agent
+                    .api
+                    .com
+                    .atproto
+                    .repo
+                    .upload_blob(bytes)
+                    .await
+                    .map_err(|err| AppError::Network(format!("oauth uploadBlob failed: {err}")))?;
+                serde_json::to_value(&output.data.blob)
+                    .map_err(|err| AppError::Network(format!("oauth uploadBlob decode failed: {err}")))
+            }
+        }
+    }
 }
 
 /// Creates a session against the actor's PDS using an App Password.
@@ -53,31 +311,22 @@ pub async fn login_with_app_password(
 ) -> Result<StoredSession, AppError> {
     let actor = crate::atproto::resolve_actor(client, handle_or_did).await?;
     let identifier = actor.handle.as_deref().unwrap_or(&actor.did);
-    let url = format!(
-        "{}/xrpc/com.atproto.server.createSession",
-        actor.pds_url.trim_end_matches('/')
-    );
-    let resp: CreateSessionResponse = client
-        .post(url)
-        .json(&CreateSessionRequest {
-            identifier,
-            password,
-        })
-        .send()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .error_for_status()
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .json()
-        .await
+    let request: CreateSession = serde_json::from_value(serde_json::json!({
+        "identifier": identifier,
+        "password": password,
+    }))
+    .map_err(|err| AppError::Network(format!("createSession encode failed: {err}")))?;
+    let response = xrpc::send(client, &actor.pds_url, &request, None).await?;
+    let output = response
+        .parse::<DefaultStr>()
         .map_err(|err| AppError::Network(err.to_string()))?;
 
     Ok(StoredSession {
-        did: resp.did,
-        handle: resp.handle,
+        did: output.did.to_string(),
+        handle: output.handle.to_string(),
         pds_url: actor.pds_url,
-        access_jwt: resp.access_jwt,
-        refresh_jwt: resp.refresh_jwt,
+        access_jwt: output.access_jwt.to_string(),
+        refresh_jwt: output.refresh_jwt.to_string(),
     })
 }
 
@@ -89,6 +338,144 @@ pub struct PublishDocumentInput {
     pub body_markdown: String,
     pub tags: Vec<String>,
     pub site_uri: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub scheduled_at: Option<String>,
+    #[serde(default)]
+    pub cover_image: Option<serde_json::Value>,
+    #[serde(default)]
+    pub remove_cover_image: bool,
+}
+
+fn normalize_scheduled_at(raw: Option<&str>) -> Result<Option<String>, AppError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let parsed = chrono::DateTime::parse_from_rfc3339(trimmed).map_err(|err| {
+        AppError::InvalidInput(crate::i18n::tf(
+            "error.invalid_scheduled_at",
+            &[("detail", &err.to_string())],
+        ))
+    })?;
+    Ok(Some(
+        parsed
+            .with_timezone(&chrono::Utc)
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    ))
+}
+
+fn build_document_record(
+    input: &PublishDocumentInput,
+    published_at: &str,
+    existing: Option<&serde_json::Value>,
+) -> Result<serde_json::Value, AppError> {
+    let title = input.title.trim();
+    if title.is_empty() {
+        return Err(AppError::InvalidInput(
+            crate::i18n::tf("error.title_required", &[]),
+        ));
+    }
+    let mut record = match existing {
+        Some(value) if value.is_object() => value.clone(),
+        Some(_) => {
+            return Err(AppError::InvalidInput(
+                crate::i18n::tf("error.invalid_record", &[]),
+            ));
+        }
+        None => serde_json::json!({}),
+    };
+
+    if let Some(content_type) = record
+        .get("content")
+        .and_then(|c| c.get("$type"))
+        .and_then(serde_json::Value::as_str)
+    {
+        if content_type != "at.markpub.markdown" {
+            return Err(AppError::InvalidInput(crate::i18n::tf(
+                "error.unsupported_content",
+                &[("type", content_type)],
+            )));
+        }
+    }
+
+    let site = input
+        .site_uri
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| record.get("site").and_then(serde_json::Value::as_str).map(str::to_string))
+        .ok_or_else(|| {
+            AppError::InvalidInput(crate::i18n::tf("error.site_required", &[]))
+        })?;
+
+    let Some(obj) = record.as_object_mut() else {
+        return Err(AppError::InvalidInput(
+            crate::i18n::tf("error.invalid_record", &[]),
+        ));
+    };
+
+    obj.insert(
+        "$type".to_string(),
+        serde_json::json!("site.standard.document"),
+    );
+    obj.insert("title".to_string(), serde_json::json!(title));
+    obj.insert("site".to_string(), serde_json::json!(site));
+    obj.insert(
+        "textContent".to_string(),
+        serde_json::json!(input.body_markdown),
+    );
+    obj.insert(
+        "content".to_string(),
+        serde_json::json!({
+            "$type": "at.markpub.markdown",
+            "flavor": "gfm",
+            "text": {
+                "$type": "at.markpub.text",
+                "markdown": input.body_markdown
+            }
+        }),
+    );
+    obj.insert(
+        "publishedAt".to_string(),
+        serde_json::json!(published_at),
+    );
+
+    if input.tags.is_empty() {
+        obj.remove("tags");
+    } else {
+        obj.insert("tags".to_string(), serde_json::json!(input.tags));
+    }
+
+    if let Some(slug) = input.slug.as_deref() {
+        let trimmed = slug.trim().trim_start_matches('/');
+        if trimmed.is_empty() {
+            obj.remove("path");
+        } else {
+            obj.insert("path".to_string(), serde_json::json!(format!("/{trimmed}")));
+        }
+    }
+
+    if let Some(description) = input.description.as_deref() {
+        let trimmed = description.trim();
+        if trimmed.is_empty() {
+            obj.remove("description");
+        } else {
+            obj.insert(
+                "description".to_string(),
+                serde_json::json!(trimmed),
+            );
+        }
+    }
+
+    if input.remove_cover_image {
+        obj.remove("coverImage");
+    } else if let Some(blob) = &input.cover_image {
+        obj.insert("coverImage".to_string(), blob.clone());
+    }
+
+    Ok(record)
 }
 
 /// Response returned after publishing a `site.standard.document` record.
@@ -98,21 +485,6 @@ pub struct PublishDocumentResult {
     pub cid: String,
 }
 
-#[derive(Debug, Serialize)]
-struct CreateRecordRequest<'a> {
-    repo: &'a str,
-    collection: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rkey: Option<&'a str>,
-    record: serde_json::Value,
-}
-
-#[derive(Debug, Deserialize)]
-struct CreateRecordResponse {
-    uri: String,
-    cid: String,
-}
-
 /// Publishes a `site.standard.document` record to the active account's PDS using
 /// `com.atproto.repo.createRecord` with `at.markpub.markdown` content.
 ///
@@ -120,151 +492,127 @@ struct CreateRecordResponse {
 ///
 /// Returns [`AppError::Network`] if the PDS rejects the request or cannot be reached.
 pub async fn publish_document(
-    client: &reqwest::Client,
-    session: &StoredSession,
+    auth: &AuthClient,
     input: &PublishDocumentInput,
 ) -> Result<PublishDocumentResult, AppError> {
-    let now = chrono::Utc::now().to_rfc3339();
-    let mut record = serde_json::json!({
-        "$type": "site.standard.document",
-        "title": input.title,
-        "textContent": input.body_markdown,
-        "content": {
-            "$type": "at.markpub.markdown",
-            "text": input.body_markdown,
-            "flavor": "gfm",
-        },
-        "publishedAt": now,
-    });
-    if let Some(obj) = record.as_object_mut() {
-        if !input.tags.is_empty() {
-            obj.insert("tags".to_string(), serde_json::json!(input.tags));
-        }
-        if let Some(site) = input.site_uri.as_deref().filter(|s| !s.trim().is_empty()) {
-            obj.insert("site".to_string(), serde_json::json!(site.trim()));
-        }
-        if let Some(slug) = input.slug.as_deref().filter(|s| !s.trim().is_empty()) {
-            obj.insert("path".to_string(), serde_json::json!(format!("/{}", slug.trim().trim_start_matches('/'))));
-        }
-    }
-
-    let url = format!(
-        "{}/xrpc/com.atproto.repo.createRecord",
-        session.pds_url.trim_end_matches('/')
-    );
-    let resp: CreateRecordResponse = client
-        .post(url)
-        .bearer_auth(&session.access_jwt)
-        .json(&CreateRecordRequest {
-            repo: &session.did,
-            collection: "site.standard.document",
-            rkey: None,
-            record,
-        })
-        .send()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .error_for_status()
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .json()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?;
-
-    Ok(PublishDocumentResult {
-        uri: resp.uri,
-        cid: resp.cid,
-    })
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let published_at = normalize_scheduled_at(input.scheduled_at.as_deref())?.unwrap_or(now);
+    let record = build_document_record(input, &published_at, None)?;
+    auth.create_record("site.standard.document", record).await
 }
 
 fn extract_rkey(uri: &str) -> Result<&str, AppError> {
     uri.rsplit('/')
         .next()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| AppError::NotFound(format!("invalid AT-URI: {uri}")))
+        .ok_or_else(|| AppError::InvalidInput(format!("invalid AT-URI: {uri}")))
 }
 
-#[derive(Debug, Serialize)]
-struct PutRecordRequest<'a> {
-    repo: &'a str,
-    collection: &'a str,
-    rkey: &'a str,
-    record: serde_json::Value,
+/// Uploads a blob (cover image) to the active account's PDS via
+/// `com.atproto.repo.uploadBlob`.
+///
+/// # Errors
+///
+/// Returns [`AppError::InvalidInput`] if the payload is empty or too large, or
+/// [`AppError::Network`] if the PDS rejects the upload.
+pub async fn upload_blob(
+    auth: &AuthClient,
+    bytes: Vec<u8>,
+    mime_type: &str,
+) -> Result<serde_json::Value, AppError> {
+    if bytes.is_empty() {
+        return Err(AppError::InvalidInput(
+            crate::i18n::tf("error.empty_image", &[]),
+        ));
+    }
+    if bytes.len() > 5 * 1024 * 1024 {
+        return Err(AppError::InvalidInput(
+            crate::i18n::tf("error.image_too_large_5mb", &[]),
+        ));
+    }
+    auth.upload_blob(bytes, mime_type).await
 }
 
-#[derive(Debug, Serialize)]
-struct DeleteRecordRequest<'a> {
-    repo: &'a str,
-    collection: &'a str,
-    rkey: &'a str,
+/// Uploads an inline article image to the active account's PDS and creates an
+/// `app.yomi.image` companion record so the blob is retained and publicly fetchable.
+///
+/// # Errors
+///
+/// Returns [`AppError::InvalidInput`] if the payload is empty, not an image, or too large,
+/// or [`AppError::Network`] if the PDS rejects the upload or record creation.
+pub async fn upload_article_image(
+    auth: &AuthClient,
+    bytes: Vec<u8>,
+    mime_type: &str,
+) -> Result<UploadedImage, AppError> {
+    if bytes.is_empty() {
+        return Err(AppError::InvalidInput(
+            crate::i18n::tf("error.empty_image", &[]),
+        ));
+    }
+    if bytes.len() > 5 * 1024 * 1024 {
+        return Err(AppError::InvalidInput(
+            crate::i18n::tf("error.image_too_large_5mb", &[]),
+        ));
+    }
+    if !mime_type.starts_with("image/") {
+        return Err(AppError::InvalidInput(
+            "uploaded file must be an image".to_string(),
+        ));
+    }
+    let blob = auth.upload_blob(bytes, mime_type).await?;
+    let cid = blob
+        .get("ref")
+        .and_then(|r| r.get("$link"))
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| AppError::Network("uploadBlob response missing cid".to_string()))?;
+    let record = serde_json::json!({
+        "$type": "app.yomi.image",
+        "image": blob,
+        "createdAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    });
+    let created = auth.create_record("app.yomi.image", record).await?;
+    let url = format!(
+        "{}/xrpc/com.atproto.sync.getBlob?did={}&cid={cid}",
+        auth.pds_url().trim_end_matches('/'),
+        auth.did()
+    );
+    Ok(UploadedImage {
+        url,
+        blob,
+        record_uri: created.uri,
+    })
 }
 
 /// Updates an existing `site.standard.document` record on the active account's PDS via
 /// `com.atproto.repo.putRecord`.
 ///
+/// Existing metadata (unknown fields, `publishedAt`, `coverImage`, etc.) is preserved.
+/// Records whose `content.$type` is not `at.markpub.markdown` are rejected.
+///
 /// # Errors
 ///
-/// Returns [`AppError::InvalidInput`] if `uri` does not contain a valid rkey, or
-/// [`AppError::Network`] if the PDS rejects the request.
+/// Returns [`AppError::InvalidInput`] if `uri` does not contain a valid rkey or the record is
+/// not editable, or [`AppError::Network`] if the PDS rejects the request.
 pub async fn update_document(
-    client: &reqwest::Client,
-    session: &StoredSession,
+    auth: &AuthClient,
     uri: &str,
     input: &PublishDocumentInput,
 ) -> Result<PublishDocumentResult, AppError> {
     let rkey = extract_rkey(uri)?;
-    let now = chrono::Utc::now().to_rfc3339();
-    let mut record = serde_json::json!({
-        "$type": "site.standard.document",
-        "title": input.title,
-        "textContent": input.body_markdown,
-        "content": {
-            "$type": "at.markpub.markdown",
-            "text": input.body_markdown,
-            "flavor": "gfm",
-        },
-        "publishedAt": now,
-    });
-    if let Some(obj) = record.as_object_mut() {
-        if !input.tags.is_empty() {
-            obj.insert("tags".to_string(), serde_json::json!(input.tags));
-        }
-        if let Some(site) = input.site_uri.as_deref().filter(|s| !s.trim().is_empty()) {
-            obj.insert("site".to_string(), serde_json::json!(site.trim()));
-        }
-        if let Some(slug) = input.slug.as_deref().filter(|s| !s.trim().is_empty()) {
-            obj.insert(
-                "path".to_string(),
-                serde_json::json!(format!("/{}", slug.trim().trim_start_matches('/'))),
-            );
-        }
-    }
-
-    let url = format!(
-        "{}/xrpc/com.atproto.repo.putRecord",
-        session.pds_url.trim_end_matches('/')
-    );
-    let resp: CreateRecordResponse = client
-        .post(url)
-        .bearer_auth(&session.access_jwt)
-        .json(&PutRecordRequest {
-            repo: &session.did,
-            collection: "site.standard.document",
-            rkey,
-            record,
+    let existing = auth.get_record("site.standard.document", rkey).await?;
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let scheduled = normalize_scheduled_at(input.scheduled_at.as_deref())?;
+    let published_at = scheduled
+        .or_else(|| {
+            existing
+                .get("publishedAt")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
         })
-        .send()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .error_for_status()
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .json()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?;
-
-    Ok(PublishDocumentResult {
-        uri: resp.uri,
-        cid: resp.cid,
-    })
+        .unwrap_or(now);
+    let record = build_document_record(input, &published_at, Some(&existing))?;
+    auth.put_record("site.standard.document", rkey, record).await
 }
 
 /// Deletes a `site.standard.document` record from the active account's PDS via
@@ -274,31 +622,9 @@ pub async fn update_document(
 ///
 /// Returns [`AppError::InvalidInput`] if `uri` does not contain a valid rkey, or
 /// [`AppError::Network`] if the PDS rejects the request.
-pub async fn delete_document(
-    client: &reqwest::Client,
-    session: &StoredSession,
-    uri: &str,
-) -> Result<(), AppError> {
+pub async fn delete_document(auth: &AuthClient, uri: &str) -> Result<(), AppError> {
     let rkey = extract_rkey(uri)?;
-    let url = format!(
-        "{}/xrpc/com.atproto.repo.deleteRecord",
-        session.pds_url.trim_end_matches('/')
-    );
-    client
-        .post(url)
-        .bearer_auth(&session.access_jwt)
-        .json(&DeleteRecordRequest {
-            repo: &session.did,
-            collection: "site.standard.document",
-            rkey,
-        })
-        .send()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .error_for_status()
-        .map_err(|err| AppError::Network(err.to_string()))?;
-
-    Ok(())
+    auth.delete_record("site.standard.document", rkey).await
 }
 
 /// Subscribes to a `site.standard.publication` by creating a `site.standard.graph.subscription`
@@ -308,38 +634,118 @@ pub async fn delete_document(
 ///
 /// Returns [`AppError::Network`] if the PDS rejects the request or cannot be reached.
 pub async fn subscribe_publication(
-    client: &reqwest::Client,
-    session: &StoredSession,
+    auth: &AuthClient,
     publication_uri: &str,
 ) -> Result<PublishDocumentResult, AppError> {
     let record = serde_json::json!({
         "$type": "site.standard.graph.subscription",
         "publication": publication_uri,
     });
-    let url = format!(
-        "{}/xrpc/com.atproto.repo.createRecord",
-        session.pds_url.trim_end_matches('/')
-    );
-    let resp: CreateRecordResponse = client
-        .post(url)
-        .bearer_auth(&session.access_jwt)
-        .json(&CreateRecordRequest {
-            repo: &session.did,
-            collection: "site.standard.graph.subscription",
-            rkey: None,
-            record,
-        })
-        .send()
+    auth.create_record("site.standard.graph.subscription", record)
         .await
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .error_for_status()
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .json()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?;
+}
 
-    Ok(PublishDocumentResult {
-        uri: resp.uri,
-        cid: resp.cid,
-    })
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_input() -> PublishDocumentInput {
+        PublishDocumentInput {
+            title: "テスト記事".to_string(),
+            slug: Some("test-post".to_string()),
+            body_markdown: "# 見出し\n\n本文".to_string(),
+            tags: vec!["diary".to_string()],
+            site_uri: Some("at://did:plc:test/site.standard.publication/pub1".to_string()),
+            description: Some("要約".to_string()),
+            scheduled_at: None,
+            cover_image: None,
+            remove_cover_image: false,
+        }
+    }
+
+    #[test]
+    fn build_document_record_should_use_markpub_markdown_shape() -> Result<(), AppError> {
+        let input = sample_input();
+        let record = build_document_record(&input, "2026-01-01T00:00:00.000Z", None)?;
+        assert_eq!(record["$type"], "site.standard.document");
+        assert_eq!(
+            record["site"],
+            "at://did:plc:test/site.standard.publication/pub1"
+        );
+        assert_eq!(record["content"]["$type"], "at.markpub.markdown");
+        assert_eq!(record["content"]["flavor"], "gfm");
+        assert_eq!(record["content"]["text"]["$type"], "at.markpub.text");
+        assert_eq!(record["content"]["text"]["markdown"], "# 見出し\n\n本文");
+        assert_eq!(record["textContent"], "# 見出し\n\n本文");
+        assert_eq!(record["path"], "/test-post");
+        assert_eq!(record["description"], "要約");
+        assert_eq!(record["publishedAt"], "2026-01-01T00:00:00.000Z");
+        Ok(())
+    }
+
+    #[test]
+    fn build_document_record_should_require_site() -> Result<(), AppError> {
+        let mut input = sample_input();
+        input.site_uri = None;
+        let err = build_document_record(&input, "2026-01-01T00:00:00.000Z", None)
+            .expect_err("site is required");
+        assert!(matches!(err, AppError::InvalidInput(_)));
+        Ok(())
+    }
+
+    #[test]
+    fn build_document_record_should_preserve_existing_fields_on_update() -> Result<(), AppError> {
+        let existing = serde_json::json!({
+            "$type": "site.standard.document",
+            "site": "at://did:plc:test/site.standard.publication/pub1",
+            "title": "旧タイトル",
+            "path": "/old-path",
+            "publishedAt": "2025-05-05T00:00:00.000Z",
+            "coverImage": { "$type": "blob", "ref": { "$link": "bafycover" }, "mimeType": "image/jpeg", "size": 10 },
+            "bskyPostRef": { "uri": "at://did:plc:test/app.bsky.feed.post/abc", "cid": "bafypost" },
+            "labels": [{ "val": "nsfw" }],
+            "content": {
+                "$type": "at.markpub.markdown",
+                "flavor": "gfm",
+                "text": { "$type": "at.markpub.text", "markdown": "old" }
+            }
+        });
+        let mut input = sample_input();
+        input.description = None;
+        input.slug = None;
+        let record = build_document_record(&input, "2025-05-05T00:00:00.000Z", Some(&existing))?;
+        assert_eq!(record["publishedAt"], "2025-05-05T00:00:00.000Z");
+        assert_eq!(record["coverImage"]["ref"]["$link"], "bafycover");
+        assert_eq!(
+            record["bskyPostRef"]["uri"],
+            "at://did:plc:test/app.bsky.feed.post/abc"
+        );
+        assert_eq!(record["labels"][0]["val"], "nsfw");
+        assert_eq!(record["path"], "/old-path");
+        Ok(())
+    }
+
+    #[test]
+    fn build_document_record_should_reject_unsupported_content_type() -> Result<(), AppError> {
+        let existing = serde_json::json!({
+            "$type": "site.standard.document",
+            "site": "at://did:plc:test/site.standard.publication/pub1",
+            "publishedAt": "2025-05-05T00:00:00.000Z",
+            "content": { "$type": "pub.leaflet.content", "pages": [] }
+        });
+        let input = sample_input();
+        let err = build_document_record(&input, "2025-05-05T00:00:00.000Z", Some(&existing))
+            .expect_err("unsupported content must be rejected");
+        assert!(matches!(err, AppError::InvalidInput(_)));
+        Ok(())
+    }
+
+    #[test]
+    fn normalize_scheduled_at_should_parse_and_convert_to_utc() -> Result<(), AppError> {
+        let parsed = normalize_scheduled_at(Some("2026-12-24T09:00:00+09:00"))?
+            .expect("valid datetime");
+        assert_eq!(parsed, "2026-12-24T00:00:00.000Z");
+        assert!(normalize_scheduled_at(Some("not-a-date")).is_err());
+        Ok(())
+    }
 }

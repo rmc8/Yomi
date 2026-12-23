@@ -1,5 +1,13 @@
+use jacquard_api::app_bsky::actor::get_profile::GetProfile;
+use jacquard_api::app_bsky::actor::search_actors::SearchActors;
+use jacquard_api::app_bsky::feed::get_author_feed::GetAuthorFeed;
+use jacquard_api::com_atproto::identity::resolve_handle::ResolveHandle;
+use jacquard_api::com_atproto::repo::list_records::{ListRecords, ListRecordsOutput};
+use jacquard_common::DefaultStr;
 use serde::Deserialize;
 use url::Url;
+
+use crate::app_standard_reader::search_documents::{SearchDocuments, SearchDocumentsOutput};
 
 use crate::error::AppError;
 use crate::lang::{detect_lang, repair_mojibake};
@@ -7,8 +15,9 @@ use crate::lang::{detect_lang, repair_mojibake};
 const PUBLIC_API_BASE: &str = "https://public.api.bsky.app";
 const PLC_DIRECTORY_BASE: &str = "https://plc.directory";
 const UFOS_API_BASE: &str = "https://ufos-api.microcosm.blue";
-const STANDARD_READER_API_BASE: &str = "https://standard-reader.app/xrpc";
 const PUB_SEARCH_API_BASE: &str = "https://pub-search.waow.tech/api";
+
+pub(crate) mod xrpc;
 
 /// Resolved AT Protocol actor identity.
 #[derive(Debug, Clone)]
@@ -48,12 +57,8 @@ pub struct RemoteDocument {
     pub published_at: String,
     pub lang: Option<String>,
     pub tags_json: Option<String>,
+    pub labels_json: Option<String>,
     pub cover_image_url: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ResolveHandleResponse {
-    did: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,12 +73,52 @@ struct DidService {
     service_endpoint: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct ListRecordsResponse {
-    records: Vec<RecordEnvelope>,
+async fn fetch_all_records(
+    client: &reqwest::Client,
+    pds_url: &str,
+    repo: &str,
+    collection: &str,
+    max_pages: usize,
+) -> Result<Vec<RecordEnvelope>, AppError> {
+    let mut records = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..max_pages {
+        let mut payload = serde_json::json!({
+            "repo": repo,
+            "collection": collection,
+            "limit": 100,
+        });
+        if let Some(cursor_value) = &cursor {
+            payload["cursor"] = serde_json::json!(cursor_value);
+        }
+        let request: ListRecords = serde_json::from_value(payload)
+            .map_err(|err| AppError::Network(format!("listRecords request encode failed: {err}")))?;
+        let response = xrpc::send(client, pds_url, &request, None).await?;
+        let output: ListRecordsOutput = response
+            .parse::<DefaultStr>()
+            .map_err(|err| AppError::Network(err.to_string()))?;
+        let next = output
+            .cursor
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_string());
+        for record in output.records {
+            let value = serde_json::to_value(&record.value)
+                .map_err(|err| AppError::Network(format!("listRecords decode failed: {err}")))?;
+            records.push(RecordEnvelope {
+                uri: record.uri.to_string(),
+                cid: Some(record.cid.to_string()),
+                value,
+            });
+        }
+        if next.is_none() {
+            break;
+        }
+        cursor = next;
+    }
+    Ok(records)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 struct RecordEnvelope {
     uri: String,
     cid: Option<String>,
@@ -87,20 +132,6 @@ pub struct ActorSearchResult {
     pub handle: String,
     pub display_name: Option<String>,
     pub avatar: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SearchActorsResponse {
-    actors: Vec<SearchActorEntry>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SearchActorEntry {
-    did: String,
-    handle: String,
-    #[serde(rename = "displayName")]
-    display_name: Option<String>,
-    avatar: Option<String>,
 }
 
 /// Searches Bluesky actors using the public `app.bsky.actor.searchActors` endpoint.
@@ -117,28 +148,24 @@ pub async fn search_actors(
     if trimmed.is_empty() {
         return Ok(Vec::new());
     }
-    let resp: SearchActorsResponse = client
-        .get(format!(
-            "{PUBLIC_API_BASE}/xrpc/app.bsky.actor.searchActors"
-        ))
-        .query(&[("q", trimmed), ("limit", &limit.to_string())])
-        .send()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .error_for_status()
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .json()
-        .await
+    let request: SearchActors = serde_json::from_value(serde_json::json!({
+        "q": trimmed,
+        "limit": limit,
+    }))
+    .map_err(|err| AppError::Network(format!("searchActors request encode failed: {err}")))?;
+    let response = xrpc::send(client, PUBLIC_API_BASE, &request, None).await?;
+    let output = response
+        .parse::<DefaultStr>()
         .map_err(|err| AppError::Network(err.to_string()))?;
 
-    Ok(resp
+    Ok(output
         .actors
         .into_iter()
         .map(|a| ActorSearchResult {
-            did: a.did,
-            handle: a.handle,
-            display_name: a.display_name,
-            avatar: a.avatar,
+            did: a.did.to_string(),
+            handle: a.handle.to_string(),
+            display_name: a.display_name.map(|value| value.to_string()),
+            avatar: a.avatar.map(|value| value.as_str().to_string()),
         })
         .collect())
 }
@@ -156,20 +183,14 @@ pub async fn resolve_actor(
     let (did, handle) = if trimmed.starts_with("did:") {
         (trimmed.to_string(), None)
     } else {
-        let resp: ResolveHandleResponse = client
-            .get(format!(
-                "{PUBLIC_API_BASE}/xrpc/com.atproto.identity.resolveHandle"
-            ))
-            .query(&[("handle", trimmed)])
-            .send()
-            .await
-            .map_err(|err| AppError::Network(err.to_string()))?
-            .error_for_status()
-            .map_err(|err| AppError::Network(err.to_string()))?
-            .json()
-            .await
+        let request: ResolveHandle =
+            serde_json::from_value(serde_json::json!({ "handle": trimmed }))
+                .map_err(|err| AppError::Network(format!("resolveHandle encode failed: {err}")))?;
+        let response = xrpc::send(client, PUBLIC_API_BASE, &request, None).await?;
+        let output = response
+            .parse::<DefaultStr>()
             .map_err(|err| AppError::Network(err.to_string()))?;
-        (resp.did, Some(trimmed.to_string()))
+        (output.did.to_string(), Some(trimmed.to_string()))
     };
 
     let pds_url = if did.starts_with("did:plc:") {
@@ -223,29 +244,6 @@ struct UfosRecordEntry {
     collection: String,
     rkey: String,
     record: serde_json::Value,
-}
-
-#[derive(Debug, Deserialize)]
-struct StandardReaderSearchResponse {
-    items: Vec<StandardReaderItem>,
-}
-
-#[derive(Debug, Deserialize)]
-struct StandardReaderItem {
-    uri: String,
-    did: String,
-    title: String,
-    description: Option<String>,
-    path: Option<String>,
-    #[serde(rename = "canonicalUrl")]
-    canonical_url: Option<String>,
-    #[serde(rename = "publishedAt")]
-    published_at: String,
-    #[serde(rename = "publicationUri")]
-    publication_uri: Option<String>,
-    #[serde(rename = "publicationOwnerHandle")]
-    publication_owner_handle: Option<String>,
-    tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -326,6 +324,7 @@ pub async fn search_pub_search_documents(
             published_at: item.created_at,
             lang,
             tags_json: None,
+            labels_json: None,
             cover_image_url: None,
         });
     }
@@ -347,55 +346,59 @@ pub async fn search_standard_reader_documents(
     if trimmed.is_empty() {
         return Ok(Vec::new());
     }
-    let resp: StandardReaderSearchResponse = client
-        .get(format!(
-            "{STANDARD_READER_API_BASE}/app.standard-reader.searchDocuments"
-        ))
-        .query(&[("q", trimmed), ("limit", &limit.to_string())])
-        .send()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .error_for_status()
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .json()
-        .await
+    let request: SearchDocuments = serde_json::from_value(serde_json::json!({
+        "q": trimmed,
+        "limit": limit,
+    }))
+    .map_err(|err| AppError::Network(format!("searchDocuments encode failed: {err}")))?;
+    let response = xrpc::send(
+        client,
+        "https://standard-reader.app",
+        &request,
+        None,
+    )
+    .await?;
+    let output: SearchDocumentsOutput = response
+        .parse::<DefaultStr>()
         .map_err(|err| AppError::Network(err.to_string()))?;
 
     let mut out = Vec::new();
-    for item in resp.items {
-        let title = repair_mojibake(&item.title);
+    for item in output.items {
+        let title = repair_mojibake(&item.title.to_string());
         let description = item.description.as_deref().map(repair_mojibake);
-        let source_domain = item
-            .canonical_url
+        let canonical_url = item.canonical_url.as_ref().map(|v| v.as_str().to_string());
+        let source_domain = canonical_url
             .as_deref()
             .and_then(|u| Url::parse(u).ok())
             .and_then(|u| u.host_str().map(str::to_string));
         let lang_source = description.as_deref().unwrap_or(&title);
         let lang = detect_lang(lang_source);
         let tags_json = item.tags.and_then(|t| serde_json::to_string(&t).ok());
-        let site_ref = item
-            .publication_uri
-            .or_else(|| item.canonical_url.clone())
-            .unwrap_or_else(|| item.did.clone());
+        let publication_uri = item.publication_uri.as_ref().map(ToString::to_string);
+        let site_ref = publication_uri
+            .clone()
+            .or_else(|| canonical_url.clone())
+            .unwrap_or_else(|| item.did.to_string());
 
         out.push(RemoteDocument {
-            uri: item.uri,
+            uri: item.uri.to_string(),
             cid: None,
-            author_did: item.did,
-            author_handle: item.publication_owner_handle,
+            author_did: item.did.to_string(),
+            author_handle: item.publication_owner_handle.map(|v| v.to_string()),
             site_ref,
             source_domain,
             title,
-            path: item.path,
-            canonical_url: item.canonical_url,
+            path: item.path.map(|v| v.to_string()),
+            canonical_url,
             description,
             content_type: None,
             content_json: None,
             text_content: None,
-            published_at: item.published_at,
+            published_at: item.published_at.to_string(),
             lang,
             tags_json,
-            cover_image_url: None,
+            labels_json: None,
+            cover_image_url: item.cover_image_url.as_ref().map(|v| v.as_str().to_string()),
         });
     }
 
@@ -465,6 +468,10 @@ pub async fn fetch_discover_documents(
             .record
             .get("tags")
             .map(std::string::ToString::to_string);
+        let labels_json = entry
+            .record
+            .get("labels")
+            .map(std::string::ToString::to_string);
 
         let canonical_url = if site_ref.starts_with("http://") || site_ref.starts_with("https://") {
             match path.as_deref() {
@@ -502,6 +509,7 @@ pub async fn fetch_discover_documents(
             published_at: published_at.to_string(),
             lang,
             tags_json,
+            labels_json,
             cover_image_url: None,
         });
     }
@@ -518,28 +526,17 @@ pub async fn list_publications(
     client: &reqwest::Client,
     actor: &ResolvedActor,
 ) -> Result<Vec<RemotePublication>, AppError> {
-    let url = format!(
-        "{}/xrpc/com.atproto.repo.listRecords",
-        actor.pds_url.trim_end_matches('/')
-    );
-    let resp: ListRecordsResponse = client
-        .get(url)
-        .query(&[
-            ("repo", actor.did.as_str()),
-            ("collection", "site.standard.publication"),
-            ("limit", "100"),
-        ])
-        .send()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .error_for_status()
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .json()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?;
+    let records = fetch_all_records(
+        client,
+        &actor.pds_url,
+        &actor.did,
+        "site.standard.publication",
+        5,
+    )
+    .await?;
 
     let mut out = Vec::new();
-    for env in resp.records {
+    for env in records {
         let Some(pub_url) = env.value.get("url").and_then(|v| v.as_str()) else {
             continue;
         };
@@ -590,28 +587,17 @@ pub async fn list_documents(
     actor: &ResolvedActor,
     publications: &[RemotePublication],
 ) -> Result<Vec<RemoteDocument>, AppError> {
-    let url = format!(
-        "{}/xrpc/com.atproto.repo.listRecords",
-        actor.pds_url.trim_end_matches('/')
-    );
-    let resp: ListRecordsResponse = client
-        .get(url)
-        .query(&[
-            ("repo", actor.did.as_str()),
-            ("collection", "site.standard.document"),
-            ("limit", "100"),
-        ])
-        .send()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .error_for_status()
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .json()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?;
+    let records = fetch_all_records(
+        client,
+        &actor.pds_url,
+        &actor.did,
+        "site.standard.document",
+        10,
+    )
+    .await?;
 
     let mut out = Vec::new();
-    for env in resp.records {
+    for env in records {
         let Some(site_ref) = env.value.get("site").and_then(|v| v.as_str()) else {
             continue;
         };
@@ -645,6 +631,7 @@ pub async fn list_documents(
         });
         let content_json = content_val.map(std::string::ToString::to_string);
         let tags_json = env.value.get("tags").map(std::string::ToString::to_string);
+        let labels_json = env.value.get("labels").map(std::string::ToString::to_string);
 
         let base_url = if site_ref.starts_with("http://") || site_ref.starts_with("https://") {
             Some(site_ref.to_string())
@@ -700,6 +687,7 @@ pub async fn list_documents(
             published_at: published_at.to_string(),
             lang,
             tags_json,
+            labels_json,
             cover_image_url,
         });
     }
@@ -725,28 +713,17 @@ pub async fn list_subscriptions(
     handle_or_did: &str,
 ) -> Result<Vec<RemoteSubscription>, AppError> {
     let actor = resolve_actor(client, handle_or_did).await?;
-    let url = format!(
-        "{}/xrpc/com.atproto.repo.listRecords",
-        actor.pds_url.trim_end_matches('/')
-    );
-    let resp: ListRecordsResponse = client
-        .get(url)
-        .query(&[
-            ("repo", actor.did.as_str()),
-            ("collection", "site.standard.graph.subscription"),
-            ("limit", "100"),
-        ])
-        .send()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .error_for_status()
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .json()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?;
+    let records = fetch_all_records(
+        client,
+        &actor.pds_url,
+        &actor.did,
+        "site.standard.graph.subscription",
+        5,
+    )
+    .await?;
 
     let mut out = Vec::new();
-    for env in resp.records {
+    for env in records {
         let Some(pub_uri) = env.value.get("publication").and_then(|v| v.as_str()) else {
             continue;
         };
@@ -787,15 +764,109 @@ pub async fn get_actor_profile(
     client: &reqwest::Client,
     actor: &str,
 ) -> Result<ActorProfile, AppError> {
-    client
-        .get("https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile")
-        .query(&[("actor", actor)])
-        .send()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .error_for_status()
-        .map_err(|err| AppError::Network(err.to_string()))?
-        .json::<ActorProfile>()
-        .await
-        .map_err(|err| AppError::Network(err.to_string()))
+    let request: GetProfile = serde_json::from_value(serde_json::json!({ "actor": actor }))
+        .map_err(|err| AppError::Network(format!("getProfile request encode failed: {err}")))?;
+    let response = xrpc::send(client, PUBLIC_API_BASE, &request, None).await?;
+    let output = response
+        .parse::<DefaultStr>()
+        .map_err(|err| AppError::Network(err.to_string()))?;
+    let profile = output.value;
+    Ok(ActorProfile {
+        did: profile.did.to_string(),
+        handle: profile.handle.to_string(),
+        display_name: profile.display_name.map(|value| value.to_string()),
+        description: profile.description.map(|value| value.to_string()),
+        avatar: profile.avatar.map(|value| value.as_str().to_string()),
+    })
+}
+
+/// Lists WhiteWind blog entries for an actor (for importing drafts).
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if identity resolution or the XRPC call fails.
+pub async fn list_whitewind_entries(
+    client: &reqwest::Client,
+    handle_or_did: &str,
+) -> Result<Vec<(String, String, String)>, AppError> {
+    let actor = resolve_actor(client, handle_or_did).await?;
+    let records =
+        fetch_all_records(client, &actor.pds_url, &actor.did, "com.whtwnd.blog.entry", 5).await?;
+    let mut out = Vec::new();
+    for env in records {
+        let content = env
+            .value
+            .get("content")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if content.trim().is_empty() {
+            continue;
+        }
+        let title = env
+            .value
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let created_at = env
+            .value
+            .get("createdAt")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        out.push((title, content, created_at));
+    }
+    Ok(out)
+}
+
+/// A recent Bluesky post displayed on the author profile screen.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct BskyPost {
+    pub uri: String,
+    pub cid: String,
+    pub text: String,
+    pub created_at: String,
+}
+
+/// Fetches recent original posts for an actor via `app.bsky.feed.getAuthorFeed`.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the request fails.
+pub async fn get_author_posts(
+    client: &reqwest::Client,
+    actor: &str,
+    limit: u8,
+) -> Result<Vec<BskyPost>, AppError> {
+    let request: GetAuthorFeed = serde_json::from_value(serde_json::json!({
+        "actor": actor,
+        "limit": limit.clamp(1, 30),
+        "filter": "posts_no_replies",
+    }))
+    .map_err(|err| AppError::Network(format!("getAuthorFeed request encode failed: {err}")))?;
+    let response = xrpc::send(client, PUBLIC_API_BASE, &request, None).await?;
+    let output = response
+        .parse::<DefaultStr>()
+        .map_err(|err| AppError::Network(err.to_string()))?;
+    Ok(output
+        .feed
+        .into_iter()
+        .filter_map(|item| {
+            let record: jacquard_api::app_bsky::feed::post::Post = serde_json::from_value(
+                serde_json::to_value(&item.post.record).ok()?,
+            )
+            .ok()?;
+            let text = record.text.to_string();
+            if text.trim().is_empty() {
+                return None;
+            }
+            Some(BskyPost {
+                uri: item.post.uri.to_string(),
+                cid: item.post.cid.to_string(),
+                text,
+                created_at: record.created_at.to_string(),
+            })
+        })
+        .collect())
 }

@@ -1,10 +1,18 @@
+extern crate alloc;
+
+#[allow(dead_code)]
+mod builder_types;
+#[allow(dead_code, unused_imports, non_snake_case)]
+mod app_standard_reader;
 pub mod atproto;
 pub mod auth;
 pub mod commands;
 pub mod db;
 pub mod error;
+pub mod i18n;
 pub mod lang;
 pub mod reader;
+pub mod transfer;
 
 use tauri::Manager;
 
@@ -44,6 +52,7 @@ pub fn run() {
             commands::documents_set_bookmark,
             commands::documents_set_scroll,
             commands::documents_sync_actor,
+            commands::documents_sync_subscriptions,
             commands::documents_fetch_reader,
             commands::actors_search,
             commands::documents_fetch_discover,
@@ -56,14 +65,27 @@ pub fn run() {
             commands::drafts_list,
             commands::drafts_save,
             commands::drafts_delete,
+            commands::draft_versions_list,
+            commands::draft_version_restore,
             commands::documents_publish,
             commands::documents_update,
             commands::documents_delete_remote,
+            commands::documents_upload_cover,
+            commands::documents_upload_image,
             commands::publications_list,
             commands::publications_subscribe,
             commands::subscriptions_list,
             commands::actors_get_profile,
+            commands::actors_recent_posts,
+            commands::mutes_list,
+            commands::mutes_add,
+            commands::mutes_remove,
+            commands::documents_reconcile,
+            commands::image_cache_fetch,
+            commands::export_data,
+            commands::import_data,
             commands::app_print,
+            commands::settings_set_locale,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

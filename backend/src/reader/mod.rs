@@ -1,4 +1,5 @@
 use std::net::IpAddr;
+use std::time::Duration;
 
 use dom_smoothie::Readability;
 use url::Url;
@@ -23,17 +24,24 @@ pub fn validate_external_url(raw_url: &str) -> Result<Url, AppError> {
     match parsed.scheme() {
         "http" | "https" => {}
         scheme => {
-            return Err(AppError::InvalidUrl(format!(
-                "unsupported scheme: {scheme}"
+            return Err(AppError::InvalidUrl(crate::i18n::tf(
+                "error.unsupported_scheme",
+                &[("scheme", scheme)],
             )));
         }
     }
 
     let Some(host) = parsed.host_str() else {
-        return Err(AppError::InvalidUrl("missing host".to_string()));
+        return Err(AppError::InvalidUrl(crate::i18n::tf(
+            "error.missing_host",
+            &[],
+        )));
     };
     if host.eq_ignore_ascii_case("localhost") {
-        return Err(AppError::InvalidUrl("localhost is disallowed".to_string()));
+        return Err(AppError::InvalidUrl(crate::i18n::tf(
+            "error.localhost_disallowed",
+            &[],
+        )));
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
         let disallowed = match ip {
@@ -41,7 +49,10 @@ pub fn validate_external_url(raw_url: &str) -> Result<Url, AppError> {
             IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
         };
         if disallowed {
-            return Err(AppError::InvalidUrl(format!("disallowed private ip: {ip}")));
+            return Err(AppError::InvalidUrl(crate::i18n::tf(
+                "error.private_ip_disallowed",
+                &[("ip", &ip.to_string())],
+            )));
         }
     }
 
@@ -58,14 +69,31 @@ pub async fn fetch_and_extract(
     raw_url: &str,
 ) -> Result<ExtractedArticle, AppError> {
     let url = validate_external_url(raw_url)?;
-    let html = client
+    let response = client
         .get(url.as_str())
+        .timeout(Duration::from_secs(15))
+        .header("user-agent", "Yomi/0.1")
         .send()
         .await
         .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?;
+    if response.content_length().is_some_and(|len| len > 5 * 1024 * 1024) {
+        return Err(AppError::Network(crate::i18n::tf(
+            "error.article_too_large",
+            &[],
+        )));
+    }
+    let html = response
         .text()
         .await
         .map_err(|err| AppError::Network(err.to_string()))?;
+    if html.len() > 5 * 1024 * 1024 {
+        return Err(AppError::Network(crate::i18n::tf(
+            "error.article_too_large",
+            &[],
+        )));
+    }
 
     let mut readability = Readability::new(html, Some(url.as_str()), None)
         .map_err(|err| AppError::Network(format!("readability init failed: {err}")))?;

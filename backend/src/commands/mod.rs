@@ -1,7 +1,44 @@
 use tauri::{Manager, State};
 
+use crate::auth::AuthClient;
 use crate::db::{Database, DocumentFilter, DocumentRecord};
 use crate::error::AppError;
+
+async fn load_auth_client(
+    app: &tauri::AppHandle,
+    db: &Database,
+    http: &reqwest::Client,
+) -> Result<AuthClient, AppError> {
+    let accounts = db.list_accounts()?;
+    let active = accounts
+        .into_iter()
+        .find(|a| a.is_active)
+        .ok_or_else(|| {
+            AppError::NotFound(crate::i18n::tf("error.no_active_account", &[]))
+        })?;
+    let fallback_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| AppError::Io(err.to_string()))?
+        .join("sessions");
+    if active.auth_type == "oauth" {
+        let agent = crate::auth::oauth::restore_oauth_agent(&active.did, &fallback_dir).await?;
+        Ok(AuthClient::OAuth {
+            did: active.did,
+            pds_url: active.pds_url,
+            agent,
+        })
+    } else {
+        let session = crate::auth::session_store::load_session(&active.did, &fallback_dir)?
+            .ok_or_else(|| {
+                AppError::NotFound(crate::i18n::tf("error.session_missing", &[]))
+            })?;
+        Ok(AuthClient::AppPassword {
+            http: http.clone(),
+            session,
+        })
+    }
+}
 
 /// Lists cached documents with optional filtering.
 ///
@@ -92,6 +129,21 @@ pub fn documents_set_scroll(
     db.set_scroll_position(&uri, position)
 }
 
+async fn sync_actor_records(
+    http: &reqwest::Client,
+    db: &Database,
+    handle_or_did: &str,
+) -> Result<usize, AppError> {
+    let actor = crate::atproto::resolve_actor(http, handle_or_did).await?;
+    let publications = crate::atproto::list_publications(http, &actor).await?;
+    for pub_rec in &publications {
+        db.upsert_publication(pub_rec)?;
+    }
+    let docs = crate::atproto::list_documents(http, &actor, &publications).await?;
+    db.upsert_documents_batch(&docs)?;
+    Ok(docs.len())
+}
+
 /// Syncs `site.standard.publication` and `site.standard.document` records for an actor.
 ///
 /// # Errors
@@ -103,14 +155,203 @@ pub async fn documents_sync_actor(
     http: State<'_, reqwest::Client>,
     handle_or_did: String,
 ) -> Result<usize, AppError> {
+    sync_actor_records(http.inner(), db.inner(), &handle_or_did).await
+}
+
+/// Syncs every publication subscribed by the active account into the local cache.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if no active account exists, or [`AppError::Network`] if the
+/// subscription list cannot be fetched.
+#[tauri::command]
+pub async fn documents_sync_subscriptions(
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+) -> Result<usize, AppError> {
+    let accounts = db.list_accounts()?;
+    let active = accounts
+        .into_iter()
+        .find(|a| a.is_active)
+        .ok_or_else(|| {
+            AppError::NotFound(crate::i18n::tf("error.no_active_account", &[]))
+        })?;
+    let subscriptions =
+        crate::atproto::list_subscriptions(http.inner(), &active.did).await?;
+    let mut seen = std::collections::HashSet::new();
+    let mut total = 0;
+    for sub in subscriptions {
+        if sub.publication_did == active.did || !seen.insert(sub.publication_did.clone()) {
+            continue;
+        }
+        if let Ok(count) = sync_actor_records(http.inner(), db.inner(), &sub.publication_did).await
+        {
+            total += count;
+        }
+    }
+    Ok(total)
+}
+
+/// Summary returned after comparing local cache with a PDS repository.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ReconcileReport {
+    pub remote: usize,
+    pub local: usize,
+    pub missing_local: usize,
+    pub stale_local: usize,
+}
+
+/// Compares cached documents for an actor with their PDS records and syncs missing/updated rows.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if identity resolution, PDS requests, or database writes fail.
+#[tauri::command]
+pub async fn documents_reconcile(
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    handle_or_did: String,
+) -> Result<ReconcileReport, AppError> {
     let actor = crate::atproto::resolve_actor(&http, &handle_or_did).await?;
     let publications = crate::atproto::list_publications(&http, &actor).await?;
     for pub_rec in &publications {
         db.upsert_publication(pub_rec)?;
     }
-    let docs = crate::atproto::list_documents(&http, &actor, &publications).await?;
-    db.upsert_documents_batch(&docs)?;
-    Ok(docs.len())
+    let remote_docs = crate::atproto::list_documents(&http, &actor, &publications).await?;
+    let local_docs = db.list_documents(&DocumentFilter {
+        scope: Some("all".to_string()),
+        author_did: Some(actor.did.clone()),
+        include_future: Some(true),
+        limit: Some(5000),
+        ..DocumentFilter::default()
+    })?;
+    let local_set: std::collections::HashSet<String> =
+        local_docs.iter().map(|d| d.uri.clone()).collect();
+    let remote_set: std::collections::HashSet<String> =
+        remote_docs.iter().map(|d| d.uri.clone()).collect();
+    let missing_local = remote_set.difference(&local_set).count();
+    let stale_local = local_set.difference(&remote_set).count();
+    db.upsert_documents_batch(&remote_docs)?;
+    Ok(ReconcileReport {
+        remote: remote_set.len(),
+        local: local_set.len(),
+        missing_local,
+        stale_local,
+    })
+}
+
+fn hash_url(url: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in url.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn touch_file(path: &std::path::Path) {
+    if let Ok(file) = std::fs::File::options().write(true).open(path) {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
+}
+
+/// Evicts least-recently-used cached images until the directory fits under `max_bytes`.
+fn evict_image_cache(dir: &std::path::Path, max_bytes: u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, u64, std::path::PathBuf)> = Vec::new();
+    let mut total = 0_u64;
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        total = total.saturating_add(meta.len());
+        files.push((modified, meta.len(), entry.path()));
+    }
+    if total <= max_bytes {
+        return;
+    }
+    files.sort_by_key(|(modified, _, _)| *modified);
+    for (_, size, path) in files {
+        if total <= max_bytes {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
+}
+
+/// Downloads and caches an image in the app cache directory with a 200MB LRU cap.
+///
+/// # Errors
+///
+/// Returns [`AppError::InvalidUrl`] for disallowed URLs, or [`AppError`] on network/IO failure.
+#[tauri::command]
+pub async fn image_cache_fetch(
+    app: tauri::AppHandle,
+    http: State<'_, reqwest::Client>,
+    url: String,
+) -> Result<String, AppError> {
+    crate::reader::validate_external_url(&url)?;
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|err| AppError::Io(err.to_string()))?
+        .join("images");
+    std::fs::create_dir_all(&dir).map_err(|err| AppError::Io(err.to_string()))?;
+    let hash = hash_url(&url);
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(&hash) {
+                let path = entry.path();
+                touch_file(&path);
+                return Ok(path.to_string_lossy().into_owned());
+            }
+        }
+    }
+    let response = http
+        .get(&url)
+        .send()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?
+        .error_for_status()
+        .map_err(|err| AppError::Network(err.to_string()))?;
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|err| AppError::Network(err.to_string()))?;
+    if bytes.len() > 10 * 1024 * 1024 {
+        return Err(AppError::InvalidInput(
+            crate::i18n::tf("error.image_too_large_10mb", &[]),
+        ));
+    }
+    let ext = match content_type.as_str() {
+        t if t.contains("image/jpeg") => "jpg",
+        t if t.contains("image/png") => "png",
+        t if t.contains("image/webp") => "webp",
+        t if t.contains("image/gif") => "gif",
+        t if t.contains("image/avif") => "avif",
+        t if t.contains("image/svg") => "svg",
+        _ => "img",
+    };
+    let path = dir.join(format!("{hash}.{ext}"));
+    std::fs::write(&path, &bytes).map_err(|err| AppError::Io(err.to_string()))?;
+    evict_image_cache(&dir, 200 * 1024 * 1024);
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// Fetches and extracts reader content for a URL-only document using `dom_smoothie` + `ammonia`.
@@ -128,7 +369,9 @@ pub async fn documents_fetch_reader(
     let url = doc
         .canonical_url
         .as_deref()
-        .ok_or_else(|| AppError::InvalidUrl("document has no canonical url".to_string()))?;
+        .ok_or_else(|| {
+            AppError::InvalidUrl(crate::i18n::tf("error.no_canonical_url", &[]))
+        })?;
     let extracted = crate::reader::fetch_and_extract(&http, url).await?;
     db.update_extracted_content(&uri, &extracted.sanitized_html, &extracted.text_content)?;
     db.get_document(&uri)
@@ -170,28 +413,57 @@ pub async fn documents_fetch_discover(
     Ok(docs.len())
 }
 
-/// Searches global Standard.site documents via Standard Reader and `pub-search` APIs and caches
-/// results locally.
+/// Searches global Standard.site documents via Standard Reader and `pub-search` APIs, caches
+/// results locally, and returns them in priority order (Standard Reader first, then `pub-search`,
+/// then cached local matches). Remote results are returned directly so matches that only occur in
+/// an indexed document body are preserved.
 ///
 /// # Errors
 ///
-/// Returns [`AppError`] if database writes fail.
+/// Returns [`AppError`] if database writes or queries fail.
 #[tauri::command]
 pub async fn discover_search(
     db: State<'_, Database>,
     http: State<'_, reqwest::Client>,
     query: String,
     limit: Option<u8>,
-) -> Result<usize, AppError> {
-    let lim = limit.unwrap_or(30);
-    let mut docs = crate::atproto::search_standard_reader_documents(&http, &query, lim)
-        .await
-        .unwrap_or_default();
-    if let Ok(pub_docs) = crate::atproto::search_pub_search_documents(&http, &query, lim).await {
-        docs.extend(pub_docs);
+    filter: Option<DocumentFilter>,
+) -> Result<Vec<DocumentRecord>, AppError> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lim = limit.unwrap_or(50).clamp(1, 50);
+    let filter = filter.unwrap_or_default();
+    let (reader_result, pub_result) = tokio::join!(
+        crate::atproto::search_standard_reader_documents(&http, trimmed, lim),
+        crate::atproto::search_pub_search_documents(&http, trimmed, lim),
+    );
+
+    let mut docs = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for result in [reader_result, pub_result] {
+        if let Ok(items) = result {
+            for doc in items {
+                if seen.insert(doc.uri.clone()) {
+                    docs.push(doc);
+                }
+            }
+        }
     }
     db.upsert_documents_batch(&docs)?;
-    Ok(docs.len())
+
+    let mut ordered_uris: Vec<String> = docs.iter().map(|d| d.uri.clone()).collect();
+    if let Ok(local_hits) = db.search_documents(trimmed, &filter) {
+        for doc in local_hits {
+            if seen.insert(doc.uri.clone()) {
+                ordered_uris.push(doc.uri);
+            }
+        }
+    }
+    let max_results = filter.limit.unwrap_or(100) as usize;
+    ordered_uris.truncate(max_results);
+    db.list_documents_by_uris(&ordered_uris, &filter)
 }
 
 /// Logs in with an AT Protocol App Password and stores account metadata in SQLite.
@@ -238,14 +510,34 @@ pub async fn auth_login_app_password(
 pub async fn auth_login_oauth(
     app: tauri::AppHandle,
     db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
     handle: String,
+    locale: Option<String>,
 ) -> Result<crate::auth::AccountSummary, AppError> {
-    let result = crate::auth::oauth::login_with_oauth(&app, &handle).await?;
-    db.upsert_account(&result.did, &result.handle, &result.pds_url, "oauth")?;
+    let fallback_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| AppError::Io(err.to_string()))?
+        .join("sessions");
+    let result = crate::auth::oauth::login_with_oauth(
+        &app,
+        &handle,
+        &fallback_dir,
+        locale.as_deref(),
+    )
+    .await?;
+    let actor = crate::atproto::resolve_actor(http.inner(), &result.did).await?;
+    let handle_value = actor.handle.clone().unwrap_or_else(|| result.did.clone());
+    db.upsert_account(
+        &result.did,
+        &handle_value,
+        &actor.pds_url,
+        "oauth",
+    )?;
     Ok(crate::auth::AccountSummary {
         did: result.did,
-        handle: result.handle,
-        pds_url: result.pds_url,
+        handle: handle_value,
+        pds_url: actor.pds_url,
         auth_type: "oauth".to_string(),
         is_active: true,
     })
@@ -306,6 +598,32 @@ pub fn drafts_delete(db: State<'_, Database>, id: String) -> Result<(), AppError
     db.delete_draft(&id)
 }
 
+/// Lists saved version snapshots for a draft.
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn draft_versions_list(
+    db: State<'_, Database>,
+    draft_id: String,
+) -> Result<Vec<crate::db::DraftVersion>, AppError> {
+    db.list_draft_versions(&draft_id)
+}
+
+/// Restores a draft from a saved version snapshot.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if the version does not exist, or [`AppError`] on DB failure.
+#[tauri::command]
+pub fn draft_version_restore(
+    db: State<'_, Database>,
+    version_id: String,
+) -> Result<crate::db::DraftRecord, AppError> {
+    db.restore_draft_version(&version_id)
+}
+
 /// Publishes a draft as a `site.standard.document` record on the active account's PDS.
 ///
 /// # Errors
@@ -319,19 +637,45 @@ pub async fn documents_publish(
     http: State<'_, reqwest::Client>,
     input: crate::auth::PublishDocumentInput,
 ) -> Result<crate::auth::PublishDocumentResult, AppError> {
-    let accounts = db.list_accounts()?;
-    let active = accounts
-        .into_iter()
-        .find(|a| a.is_active)
-        .ok_or_else(|| AppError::NotFound("ログイン中のアカウントがありません".to_string()))?;
-    let fallback_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| AppError::Io(err.to_string()))?
-        .join("sessions");
-    let session = crate::auth::session_store::load_session(&active.did, &fallback_dir)?
-        .ok_or_else(|| AppError::NotFound("保存されたセッションがありません。再ログインしてください".to_string()))?;
-    crate::auth::publish_document(&http, &session, &input).await
+    let auth = load_auth_client(&app, db.inner(), http.inner()).await?;
+    crate::auth::publish_document(&auth, &input).await
+}
+
+/// Uploads a cover image blob and returns the blob reference JSON for `coverImage`.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if no active account/session exists, or
+/// [`AppError::Network`] if the upload fails.
+#[tauri::command]
+pub async fn documents_upload_cover(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    data: Vec<u8>,
+    mime_type: String,
+) -> Result<serde_json::Value, AppError> {
+    let auth = load_auth_client(&app, db.inner(), http.inner()).await?;
+    crate::auth::upload_blob(&auth, data, &mime_type).await
+}
+
+/// Uploads an inline article image and returns a public PDS URL for Markdown insertion.
+///
+/// # Errors
+///
+/// Returns [`AppError::NotFound`] if no active account/session exists,
+/// [`AppError::InvalidInput`] if the image is invalid or too large, or
+/// [`AppError::Network`] if the upload or companion record creation fails.
+#[tauri::command]
+pub async fn documents_upload_image(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    data: Vec<u8>,
+    mime_type: String,
+) -> Result<crate::auth::UploadedImage, AppError> {
+    let auth = load_auth_client(&app, db.inner(), http.inner()).await?;
+    crate::auth::upload_article_image(&auth, data, &mime_type).await
 }
 
 /// Updates an existing `site.standard.document` record on the active account's PDS.
@@ -348,21 +692,8 @@ pub async fn documents_update(
     uri: String,
     input: crate::auth::PublishDocumentInput,
 ) -> Result<crate::auth::PublishDocumentResult, AppError> {
-    let accounts = db.list_accounts()?;
-    let active = accounts
-        .into_iter()
-        .find(|a| a.is_active)
-        .ok_or_else(|| AppError::NotFound("ログイン中のアカウントがありません".to_string()))?;
-    let fallback_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| AppError::Io(err.to_string()))?
-        .join("sessions");
-    let session = crate::auth::session_store::load_session(&active.did, &fallback_dir)?
-        .ok_or_else(|| {
-            AppError::NotFound("保存されたセッションがありません。再ログインしてください".to_string())
-        })?;
-    crate::auth::update_document(&http, &session, &uri, &input).await
+    let auth = load_auth_client(&app, db.inner(), http.inner()).await?;
+    crate::auth::update_document(&auth, &uri, &input).await
 }
 
 /// Lists cached `site.standard.publication` records for an author DID.
@@ -391,21 +722,8 @@ pub async fn publications_subscribe(
     http: State<'_, reqwest::Client>,
     publication_uri: String,
 ) -> Result<crate::auth::PublishDocumentResult, AppError> {
-    let accounts = db.list_accounts()?;
-    let active = accounts
-        .into_iter()
-        .find(|a| a.is_active)
-        .ok_or_else(|| AppError::NotFound("ログイン中のアカウントがありません".to_string()))?;
-    let fallback_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| AppError::Io(err.to_string()))?
-        .join("sessions");
-    let session = crate::auth::session_store::load_session(&active.did, &fallback_dir)?
-        .ok_or_else(|| {
-            AppError::NotFound("保存されたセッションがありません。再ログインしてください".to_string())
-        })?;
-    crate::auth::subscribe_publication(&http, &session, &publication_uri).await
+    let auth = load_auth_client(&app, db.inner(), http.inner()).await?;
+    crate::auth::subscribe_publication(&auth, &publication_uri).await
 }
 
 /// Lists `site.standard.graph.subscription` records for an actor handle or DID.
@@ -434,6 +752,106 @@ pub async fn actors_get_profile(
     crate::atproto::get_actor_profile(&http, &actor).await
 }
 
+/// Fetches recent Bluesky posts for an author profile.
+///
+/// # Errors
+///
+/// Returns [`AppError::Network`] if the request fails.
+#[tauri::command]
+pub async fn actors_recent_posts(
+    http: State<'_, reqwest::Client>,
+    actor: String,
+    limit: Option<u8>,
+) -> Result<Vec<crate::atproto::BskyPost>, AppError> {
+    crate::atproto::get_author_posts(&http, &actor, limit.unwrap_or(10)).await
+}
+
+/// Lists locally muted actors.
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn mutes_list(db: State<'_, Database>) -> Result<Vec<crate::db::MutedActor>, AppError> {
+    db.list_muted_actors()
+}
+
+/// Adds an actor to the local mute list.
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn mutes_add(
+    db: State<'_, Database>,
+    did: String,
+    handle: Option<String>,
+) -> Result<(), AppError> {
+    db.add_muted_actor(&did, handle.as_deref())
+}
+
+/// Removes an actor from the local mute list.
+///
+/// # Errors
+///
+/// Returns [`AppError`] on database failure.
+#[tauri::command]
+pub fn mutes_remove(db: State<'_, Database>, did: String) -> Result<(), AppError> {
+    db.remove_muted_actor(&did)
+}
+
+/// Exports cached documents and drafts to `format` (`zip` or `json`) in the downloads folder.
+///
+/// # Errors
+///
+/// Returns [`AppError`] if path resolution, database reads, or file writes fail.
+#[tauri::command]
+pub fn export_data(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    format: String,
+) -> Result<String, AppError> {
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|err| AppError::Io(err.to_string()))?;
+    crate::transfer::export_data(db.inner(), &dir, &format)
+}
+
+/// Imports drafts from Markdown, WordPress/RSS/Atom XML, or WhiteWind.
+///
+/// # Errors
+///
+/// Returns [`AppError::InvalidInput`] for unknown sources, or [`AppError`] on I/O/network errors.
+#[tauri::command]
+pub async fn import_data(
+    db: State<'_, Database>,
+    http: State<'_, reqwest::Client>,
+    source: String,
+    path: String,
+) -> Result<usize, AppError> {
+    let accounts = db.list_accounts()?;
+    let account_did = accounts
+        .into_iter()
+        .find(|a| a.is_active)
+        .map_or_else(|| "local".to_string(), |a| a.did);
+    match source.as_str() {
+        "markdown" => {
+            crate::transfer::import_markdown(db.inner(), std::path::Path::new(&path), &account_did)
+        }
+        "wordpress" | "rss" | "atom" => {
+            crate::transfer::import_feed(db.inner(), std::path::Path::new(&path), &account_did)
+        }
+        "whitewind" => {
+            crate::transfer::import_whitewind(db.inner(), http.inner(), &path, &account_did).await
+        }
+        other => Err(AppError::InvalidInput(format!(
+            "unsupported import source: {other}"
+        ))),
+    }
+}
+
 /// Opens the native system print dialog for the current webview window.
 ///
 /// # Errors
@@ -442,6 +860,12 @@ pub async fn actors_get_profile(
 #[tauri::command]
 pub fn app_print(window: tauri::WebviewWindow) -> Result<(), AppError> {
     window.print().map_err(|err| AppError::Io(err.to_string()))
+}
+
+/// Sets the backend locale used for localized errors and OAuth completion pages.
+#[tauri::command]
+pub fn settings_set_locale(locale: String) {
+    crate::i18n::set_locale(&locale);
 }
 
 /// Deletes a `site.standard.document` record from the active account's PDS.
@@ -457,21 +881,8 @@ pub async fn documents_delete_remote(
     http: State<'_, reqwest::Client>,
     uri: String,
 ) -> Result<(), AppError> {
-    let accounts = db.list_accounts()?;
-    let active = accounts
-        .into_iter()
-        .find(|a| a.is_active)
-        .ok_or_else(|| AppError::NotFound("ログイン中のアカウントがありません".to_string()))?;
-    let fallback_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| AppError::Io(err.to_string()))?
-        .join("sessions");
-    let session = crate::auth::session_store::load_session(&active.did, &fallback_dir)?
-        .ok_or_else(|| {
-            AppError::NotFound("保存されたセッションがありません。再ログインしてください".to_string())
-        })?;
-    crate::auth::delete_document(&http, &session, &uri).await
+    let auth = load_auth_client(&app, db.inner(), http.inner()).await?;
+    crate::auth::delete_document(&auth, &uri).await
 }
 
 /// Logs out an account and removes its metadata from SQLite.
@@ -491,5 +902,6 @@ pub fn auth_logout(
         .map_err(|err| AppError::Io(err.to_string()))?
         .join("sessions");
     crate::auth::session_store::delete_session(&did, &fallback_dir)?;
+    crate::auth::oauth_store::delete_oauth_session(&did, &fallback_dir);
     db.delete_account(&did)
 }

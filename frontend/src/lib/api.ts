@@ -5,7 +5,9 @@ import type {
   DocumentFilter,
   DocumentRecord,
   DraftInput,
-  DraftRecord
+  DraftRecord,
+  DraftVersion,
+  MutedActor
 } from "./types";
 
 export function formatError(err: unknown): string {
@@ -53,6 +55,28 @@ export function syncActor(handleOrDid: string): Promise<number> {
   return invoke<number>("documents_sync_actor", { handleOrDid });
 }
 
+export function syncSubscriptions(): Promise<number> {
+  return invoke<number>("documents_sync_subscriptions");
+}
+
+export function uploadCover(data: number[], mimeType: string): Promise<unknown> {
+  return invoke<unknown>("documents_upload_cover", { data, mimeType });
+}
+
+export interface UploadedImage {
+  url: string;
+  blob: unknown;
+  record_uri: string;
+}
+
+export function uploadImage(data: number[], mimeType: string): Promise<UploadedImage> {
+  return invoke<UploadedImage>("documents_upload_image", { data, mimeType });
+}
+
+export function setBackendLocale(locale: string): Promise<void> {
+  return invoke<void>("settings_set_locale", { locale });
+}
+
 export function fetchReader(uri: string): Promise<DocumentRecord> {
   return invoke<DocumentRecord>("documents_fetch_reader", { uri });
 }
@@ -65,16 +89,24 @@ export function fetchDiscover(limit = 200): Promise<number> {
   return invoke<number>("documents_fetch_discover", { limit });
 }
 
-export function discoverSearch(query: string, limit = 30): Promise<number> {
-  return invoke<number>("discover_search", { query, limit });
+export function discoverSearch(
+  query: string,
+  filter?: DocumentFilter,
+  limit = 50
+): Promise<DocumentRecord[]> {
+  return invoke<DocumentRecord[]>("discover_search", {
+    query,
+    limit,
+    filter: filter ?? null
+  });
 }
 
 export function loginAppPassword(handle: string, password: string): Promise<AccountSummary> {
   return invoke<AccountSummary>("auth_login_app_password", { handle, password });
 }
 
-export function loginOAuth(handle: string): Promise<AccountSummary> {
-  return invoke<AccountSummary>("auth_login_oauth", { handle });
+export function loginOAuth(handle: string, locale?: string): Promise<AccountSummary> {
+  return invoke<AccountSummary>("auth_login_oauth", { handle, locale: locale ?? null });
 }
 
 export function listAccounts(): Promise<AccountSummary[]> {
@@ -101,12 +133,47 @@ export function deleteDraft(id: string): Promise<void> {
   return invoke<void>("drafts_delete", { id });
 }
 
+export function listDraftVersions(draftId: string): Promise<DraftVersion[]> {
+  return invoke<DraftVersion[]>("draft_versions_list", { draftId });
+}
+
+export function restoreDraftVersion(versionId: string): Promise<DraftRecord> {
+  return invoke<DraftRecord>("draft_version_restore", { versionId });
+}
+
+export interface ReconcileReport {
+  remote: number;
+  local: number;
+  missing_local: number;
+  stale_local: number;
+}
+
+export function reconcileAuthor(handleOrDid: string): Promise<ReconcileReport> {
+  return invoke<ReconcileReport>("documents_reconcile", { handleOrDid });
+}
+
+export function cacheImage(url: string): Promise<string> {
+  return invoke<string>("image_cache_fetch", { url });
+}
+
+export function exportData(format: "zip" | "json"): Promise<string> {
+  return invoke<string>("export_data", { format });
+}
+
+export function importData(source: string, path: string): Promise<number> {
+  return invoke<number>("import_data", { source, path });
+}
+
 export interface PublishDocumentInput {
   title: string;
   slug?: string | null;
   body_markdown: string;
   tags: string[];
   site_uri?: string | null;
+  description?: string | null;
+  scheduled_at?: string | null;
+  cover_image?: unknown | null;
+  remove_cover_image?: boolean;
 }
 
 export interface PublishDocumentResult {
@@ -167,4 +234,27 @@ export interface ActorProfile {
 
 export function getActorProfile(actor: string): Promise<ActorProfile> {
   return invoke<ActorProfile>("actors_get_profile", { actor });
+}
+
+export interface BskyPost {
+  uri: string;
+  cid: string;
+  text: string;
+  created_at: string;
+}
+
+export function getRecentPosts(actor: string, limit = 10): Promise<BskyPost[]> {
+  return invoke<BskyPost[]>("actors_recent_posts", { actor, limit });
+}
+
+export function listMutedActors(): Promise<MutedActor[]> {
+  return invoke<MutedActor[]>("mutes_list");
+}
+
+export function addMutedActor(did: string, handle: string | null): Promise<void> {
+  return invoke<void>("mutes_add", { did, handle });
+}
+
+export function removeMutedActor(did: string): Promise<void> {
+  return invoke<void>("mutes_remove", { did });
 }

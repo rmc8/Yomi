@@ -70,9 +70,21 @@ CREATE TABLE IF NOT EXISTS drafts (
     body_markdown TEXT NOT NULL DEFAULT '',
     tags_json TEXT,
     labels_json TEXT,
+    description TEXT,
     cover_image_path TEXT,
+    cover_image_json TEXT,
     scheduled_at TEXT,
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS draft_versions (
+    id TEXT PRIMARY KEY,
+    draft_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    slug TEXT,
+    body_markdown TEXT NOT NULL,
+    tags_json TEXT,
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS muted_actors (
@@ -91,4 +103,5 @@ CREATE INDEX IF NOT EXISTS idx_documents_published_at ON documents (published_at
 CREATE INDEX IF NOT EXISTS idx_documents_lang ON documents (lang);
 CREATE INDEX IF NOT EXISTS idx_documents_is_read ON documents (is_read);
 CREATE INDEX IF NOT EXISTS idx_documents_is_bookmarked ON documents (is_bookmarked);
+CREATE INDEX IF NOT EXISTS idx_draft_versions_draft ON draft_versions (draft_id, created_at DESC);
 ";
