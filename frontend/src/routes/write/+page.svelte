@@ -750,12 +750,12 @@
           <label for="write-publication" class="pt-1.5 text-xs font-medium text-muted-foreground">
             {i18n.t("write.delivery")}
           </label>
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div class="flex flex-col gap-1.5">
             <Select.Root type="single" bind:value={publishPublicationUri}>
               <Select.Trigger
                 id="write-publication"
                 size="sm"
-                class="w-48 text-xs"
+                class="w-full text-xs"
                 aria-label={i18n.t("write.publicationAria")}
                 disabled={isReadOnly}
               >
@@ -793,7 +793,7 @@
               <Input
                 id="write-slug"
                 placeholder="my-first-post"
-                class="h-8 min-w-0 max-w-xs flex-1 text-xs"
+                class="h-8 min-w-0 w-full flex-1 text-xs"
                 autocapitalize="none"
                 autocorrect="off"
                 spellcheck={false}
@@ -837,7 +837,7 @@
           </label>
           <Input
             id="write-description"
-            class="h-8 min-w-0 text-xs"
+            class="h-8 min-w-0 w-full text-xs"
             disabled={isReadOnly}
             bind:value={description}
           />
@@ -849,7 +849,7 @@
             <input
               id="write-schedule"
               type="datetime-local"
-              class="h-8 rounded-md border border-input bg-transparent px-2 text-xs text-foreground outline-none focus:border-ring disabled:opacity-50"
+              class="h-8 w-full rounded-md border border-input bg-transparent px-2 text-xs text-foreground outline-none focus:border-ring disabled:opacity-50"
               disabled={isReadOnly}
               bind:value={scheduledAt}
             />
@@ -864,7 +864,7 @@
           <div class="flex flex-wrap items-center gap-2">
             <label
               class={cn(
-                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border px-3 text-xs transition-colors hover:bg-accent",
+                "inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-border px-3 text-xs transition-colors hover:bg-accent",
                 (uploadingCover || isReadOnly) && "pointer-events-none opacity-50"
               )}
             >
