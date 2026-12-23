@@ -985,10 +985,9 @@
         <Button
           type="button"
           class="w-full"
-          disabled={loggingIn}
           onclick={() => void handleOAuthLogin()}
         >
-          {loggingIn ? "ログイン中..." : "ブラウザでログイン (OAuth)"}
+          {loggingIn ? "もう一度ブラウザで開く" : "ブラウザでログイン (OAuth)"}
         </Button>
 
         <div class="flex justify-center">

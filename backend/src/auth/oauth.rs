@@ -208,6 +208,7 @@ pub async fn login_with_oauth(
     app.opener()
         .open_url(auth_url.as_str(), None::<&str>)
         .map_err(|err| AppError::Network(format!("failed to open browser: {err}")))?;
+    let _ = tauri::Emitter::emit(app, "oauth-authorize-url", &auth_url);
 
     let params = tokio::task::spawn_blocking(move || -> Result<CallbackParams, AppError> {
         let (mut stream, _) = listener
