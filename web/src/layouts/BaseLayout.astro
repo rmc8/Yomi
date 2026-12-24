@@ -1,0 +1,153 @@
+---
+import "@fontsource-variable/inter";
+import "@fontsource-variable/jetbrains-mono";
+import "@fontsource-variable/noto-sans-jp";
+import "@fontsource-variable/noto-sans-kr";
+import "@/styles/starwind.css";
+import { ThemeInitScript } from "@starwind-ui/astro/theme";
+import { Button } from "@/components/starwind/button";
+import { NativeSelect, NativeSelectOption } from "@/components/starwind/native-select";
+import { ThemeToggle } from "@/components/starwind/theme-toggle";
+import { githubUrl, siteName } from "@/site";
+import {
+	defaultLocale,
+	getDictionary,
+	getLocaleConfig,
+	getLocalePath,
+	localeConfigs,
+	type Locale,
+} from "@/i18n";
+
+interface Props {
+	locale?: Locale;
+	title?: string;
+	description?: string;
+}
+
+const { locale = defaultLocale, title, description } = Astro.props;
+const t = getDictionary(locale);
+const localeConfig = getLocaleConfig(locale);
+const pageTitle = title ?? t.meta.title;
+const pageDescription = description ?? t.meta.description;
+const site = Astro.site ?? Astro.url.origin;
+---
+
+<!doctype html>
+<html lang={localeConfig.htmlLang}>
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="description" content={pageDescription} />
+		<meta name="generator" content={Astro.generator} />
+		<meta property="og:title" content={pageTitle} />
+		<meta property="og:description" content={pageDescription} />
+		<meta property="og:type" content="website" />
+		<meta property="og:locale" content={localeConfig.ogLocale} />
+		<link rel="icon" type="image/png" href="/favicon.png" />
+		{
+			localeConfigs.map((config) => (
+				<link
+					rel="alternate"
+					hreflang={config.htmlLang}
+					href={new URL(getLocalePath(config.code), site).toString()}
+				/>
+			))
+		}
+		<link
+			rel="alternate"
+			hreflang="x-default"
+			href={new URL(getLocalePath(defaultLocale), site).toString()}
+		/>
+		<ThemeInitScript />
+		<title>{pageTitle}</title>
+	</head>
+	<body class="flex min-h-screen flex-col">
+		<header class="border-border bg-background/85 sticky top-0 z-40 border-b backdrop-blur">
+			<div
+				class="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8"
+			>
+				<a
+					href={getLocalePath(locale)}
+					class="flex items-center gap-2.5 rounded-md outline-none focus-visible:ring-3"
+				>
+					<img src="/favicon.png" alt="" class="size-7 rounded-md" />
+					<span class="text-base font-semibold tracking-tight">{siteName}</span>
+				</a>
+				<nav class="flex min-w-0 items-center gap-1 sm:gap-2" aria-label={t.nav.mainLabel}>
+					<Button href="#features" variant="ghost" size="sm" class="hidden sm:inline-flex">
+						{t.nav.features}
+					</Button>
+					<Button
+						href={githubUrl}
+						variant="ghost"
+						size="sm"
+						class="hidden sm:inline-flex"
+						target="_blank"
+						rel="noreferrer"
+					>
+						{t.nav.github}
+					</Button>
+					<NativeSelect
+						id="locale-switcher"
+						size="sm"
+						aria-label={t.nav.languageLabel}
+						data-default-locale={defaultLocale}
+						data-current-locale={locale}
+					>
+						{
+							localeConfigs.map((config) => (
+								<NativeSelectOption value={config.code} selected={config.code === locale}>
+									{config.label}
+								</NativeSelectOption>
+							))
+						}
+					</NativeSelect>
+					<ThemeToggle ariaLabel={t.nav.themeToggle} variant="default" size="sm" />
+				</nav>
+			</div>
+		</header>
+
+		<main class="flex-1">
+			<slot />
+		</main>
+
+		<footer class="border-border border-t">
+			<div
+				class="text-muted-foreground mx-auto flex w-full max-w-6xl flex-col gap-2 px-4 py-8 text-sm sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8"
+			>
+				<p>{t.footer.tagline}</p>
+				<p>
+					{t.footer.licensePrefix}
+					<a
+						class="hover:text-foreground underline underline-offset-4"
+						href="https://www.gnu.org/licenses/gpl-3.0.html"
+					>
+						GPL-3.0-or-later
+					</a>
+					{t.footer.licenseSuffix}
+				</p>
+			</div>
+		</footer>
+
+		<script>
+			const localeSwitcher = document.getElementById("locale-switcher") as HTMLSelectElement | null;
+			localeSwitcher?.addEventListener("change", () => {
+				const target = localeSwitcher.value;
+				const defaultLocale = localeSwitcher.dataset.defaultLocale ?? "en";
+				const currentLocale = localeSwitcher.dataset.currentLocale ?? defaultLocale;
+
+				let rest = window.location.pathname.replace(/^\/+/, "");
+				if (currentLocale !== defaultLocale) {
+					if (rest === currentLocale) {
+						rest = "";
+					} else if (rest.startsWith(`${currentLocale}/`)) {
+						rest = rest.slice(currentLocale.length + 1);
+					}
+				}
+
+				const targetBase = target === defaultLocale ? "/" : `/${target}/`;
+				window.location.href = targetBase + rest + window.location.search + window.location.hash;
+			});
+		</script>
+	</body>
+</html>

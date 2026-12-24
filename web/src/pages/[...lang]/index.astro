@@ -1,0 +1,19 @@
+---
+import Landing from "@/components/Landing.astro";
+import { defaultLocale, localeConfigs, type Locale } from "@/i18n";
+
+export function getStaticPaths() {
+	return localeConfigs.map((config) => ({
+		params: { lang: config.code === defaultLocale ? undefined : config.code },
+		props: { locale: config.code },
+	}));
+}
+
+interface Props {
+	locale: Locale;
+}
+
+const { locale } = Astro.props;
+---
+
+<Landing locale={locale} />
