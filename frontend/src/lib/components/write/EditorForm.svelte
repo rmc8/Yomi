@@ -257,7 +257,8 @@
                   />
                 </InputGroup.Root>
                 <Field.FieldDescription class="text-[11px] leading-relaxed">
-                  {i18n.t("write.slugHint")}
+                  <span class="block">{i18n.t("write.slugHint")}</span>
+                  <span class="block">{i18n.t("write.slugHintEmpty")}</span>
                 </Field.FieldDescription>
               </Field.Field>
 
@@ -397,7 +398,7 @@
                 type="number"
                 min="100"
                 step="100"
-                class="h-6 w-20 bg-background px-2 text-[11px]"
+                class="h-6 w-20 bg-background px-2 text-[11px] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                 value={writingGoal}
                 disabled={isReadOnly}
                 oninput={handleGoalInput}
@@ -443,6 +444,10 @@
               onChange={(next) => (body = next)}
               onUploadImage={onUploadImage}
             />
+          </div>
+        {:else if !body.trim()}
+          <div class="flex min-h-[420px] flex-1 items-center justify-center">
+            <p class="text-sm text-muted-foreground">{i18n.t("write.previewEmpty")}</p>
           </div>
         {:else}
           <div class="prose-yomi min-h-[420px] flex-1 py-2">

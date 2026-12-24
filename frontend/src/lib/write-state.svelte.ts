@@ -382,7 +382,7 @@ export class WriteState {
         id: this.selectedId,
         account_did: this.activeAccountDid,
         target_site_ref: this.publishPublicationUri || null,
-        title: this.title.trim() || i18n.t("write.untitledDraft"),
+        title: this.title.trim(),
         slug: this.slug.trim() || null,
         body_markdown: this.body,
         tags_json: this.allTags.length > 0 ? JSON.stringify(this.allTags) : null,
