@@ -112,24 +112,24 @@ const JA: &[(&str, &str)] = &[
     ("error.invalid_record", "既存レコードの形式が不正です"),
     (
         "error.unsupported_content",
-        "未対応の content 形式（{type}）の記事は Yomi では編集できません",
+        "未対応のcontent形式（{type}）の記事はYomiでは編集できません",
     ),
     (
         "error.site_required",
-        "公開先の Publication を選択してください",
+        "公開先のPublicationを選択してください",
     ),
     (
         "error.mochott_profile_required",
-        "Mochott プロフィール（site.mochott.profile/self）が見つかりません",
+        "Mochottプロフィール（site.mochott.profile/self）が見つかりません",
     ),
     ("error.empty_image", "画像が空です"),
     (
         "error.image_too_large_5mb",
-        "画像サイズは 5MB 以下にしてください",
+        "画像サイズは5MB以下にしてください",
     ),
     (
         "error.image_too_large_10mb",
-        "画像サイズは 10MB 以下にしてください",
+        "画像サイズは10MB以下にしてください",
     ),
     ("error.untitled_draft", "無題の下書き"),
     (
@@ -142,13 +142,13 @@ const JA: &[(&str, &str)] = &[
     ),
     (
         "error.unsupported_scheme",
-        "対応していない URL スキームです: {scheme}",
+        "対応していないURLスキームです: {scheme}",
     ),
-    ("error.missing_host", "URL にホストがありません"),
-    ("error.localhost_disallowed", "localhost は使用できません"),
+    ("error.missing_host", "URLにホストがありません"),
+    ("error.localhost_disallowed", "localhostは使用できません"),
     (
         "error.private_ip_disallowed",
-        "プライベート IP は使用できません: {ip}",
+        "プライベートIPは使用できません: {ip}",
     ),
     (
         "error.article_too_large",
@@ -157,7 +157,7 @@ const JA: &[(&str, &str)] = &[
     ("oauth.complete_title", "ログインが完了しました"),
     (
         "oauth.complete_body",
-        "このタブを閉じて Yomi に戻ってください。",
+        "このタブを閉じてYomiに戻ってください。",
     ),
 ];
 
