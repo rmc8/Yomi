@@ -1,5 +1,6 @@
 <script lang="ts">
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { Button } from "#lib/components/ui/button";
   import { Input } from "#lib/components/ui/input";
   import { Spinner } from "#lib/components/ui/spinner";
@@ -22,6 +23,7 @@
     type ThemeMode
   } from "#lib/theme.svelte";
   import { cleanupRemoteImages, exportData, formatError, importData } from "#lib/api";
+  import { YOMI_LINKS } from "#lib/site-links";
   import type { MutedActor } from "#lib/types";
 
   const SENSITIVE_LABEL_OPTIONS = [
@@ -53,6 +55,7 @@
     onImported?: () => void | Promise<void>;
   } = $props();
 
+  let activeTab = $state("appearance");
   let transferSource = $state("markdown");
   let transferPath = $state("");
   let transferStatus = $state<string | null>(null);
@@ -124,13 +127,22 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-md">
+  <Dialog.Content class="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-lg">
     <Dialog.Header>
       <Dialog.Title>{i18n.t("settings.title")}</Dialog.Title>
       <Dialog.Description>{i18n.t("settings.description")}</Dialog.Description>
     </Dialog.Header>
 
-    <div class="flex flex-col gap-5 py-2">
+    <Tabs.Root bind:value={activeTab} class="flex min-h-0 flex-1 flex-col gap-3">
+      <Tabs.List class="grid w-full shrink-0 grid-cols-4">
+        <Tabs.Trigger value="appearance">{i18n.t("settings.tabAppearance")}</Tabs.Trigger>
+        <Tabs.Trigger value="content">{i18n.t("settings.tabContent")}</Tabs.Trigger>
+        <Tabs.Trigger value="data">{i18n.t("settings.tabData")}</Tabs.Trigger>
+        <Tabs.Trigger value="about">{i18n.t("settings.tabAbout")}</Tabs.Trigger>
+      </Tabs.List>
+
+      <Tabs.Content value="appearance" class="min-h-0 flex-1 overflow-y-auto pr-1">
+        <div class="flex flex-col gap-5 py-2">
       <div class="flex flex-col gap-2">
         <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.theme")}</span>
         <Tabs.Root
@@ -225,6 +237,32 @@
         />
       </Field.Field>
 
+      <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.language")}</span>
+        <Select.Root
+          type="single"
+          value={i18n.locale}
+          onValueChange={(v) => i18n.set(v as Locale)}
+        >
+          <Select.Trigger class="w-full" aria-label={i18n.t("settings.languageAria")}>
+            {LOCALE_OPTIONS.find((o) => o.value === i18n.locale)?.label ?? i18n.locale}
+          </Select.Trigger>
+          <Select.Content>
+            <Select.Group>
+              {#each LOCALE_OPTIONS as opt (opt.value)}
+                <Select.Item value={opt.value} label={opt.label}>
+                  {opt.label}
+                </Select.Item>
+              {/each}
+            </Select.Group>
+          </Select.Content>
+        </Select.Root>
+      </div>
+        </div>
+      </Tabs.Content>
+
+      <Tabs.Content value="content" class="min-h-0 flex-1 overflow-y-auto pr-1">
+        <div class="flex flex-col gap-5 py-2">
       <div class="flex flex-col gap-2">
         <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.labels")}</span>
         <Select.Root
@@ -353,29 +391,11 @@
           </ul>
         {/if}
       </div>
+        </div>
+      </Tabs.Content>
 
-      <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.language")}</span>
-        <Select.Root
-          type="single"
-          value={i18n.locale}
-          onValueChange={(v) => i18n.set(v as Locale)}
-        >
-          <Select.Trigger class="w-full" aria-label={i18n.t("settings.languageAria")}>
-            {LOCALE_OPTIONS.find((o) => o.value === i18n.locale)?.label ?? i18n.locale}
-          </Select.Trigger>
-          <Select.Content>
-            <Select.Group>
-              {#each LOCALE_OPTIONS as opt (opt.value)}
-                <Select.Item value={opt.value} label={opt.label}>
-                  {opt.label}
-                </Select.Item>
-              {/each}
-            </Select.Group>
-          </Select.Content>
-        </Select.Root>
-      </div>
-
+      <Tabs.Content value="data" class="min-h-0 flex-1 overflow-y-auto pr-1">
+        <div class="flex flex-col gap-5 py-2">
       <div class="flex flex-col gap-2">
         <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.export")}</span>
         <div class="flex flex-wrap gap-2">
@@ -452,9 +472,67 @@
           <p class="break-all text-xs text-muted-foreground">{transferStatus}</p>
         {/if}
       </div>
-    </div>
+        </div>
+      </Tabs.Content>
 
-    <Dialog.Footer>
+      <Tabs.Content value="about" class="min-h-0 flex-1 overflow-y-auto pr-1">
+        <div class="flex flex-col gap-5 py-2">
+      <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.about")}</span>
+        <div class="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onclick={() => void openUrl(YOMI_LINKS.website)}
+          >
+            {i18n.t("settings.website")}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onclick={() => void openUrl(YOMI_LINKS.repository)}
+          >
+            {i18n.t("settings.repository")}
+          </Button>
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.support")}</span>
+        <div class="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onclick={() => void openUrl(YOMI_LINKS.sponsors)}
+          >
+            GitHub Sponsors
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onclick={() => void openUrl(YOMI_LINKS.coffee)}
+          >
+            Buy Me a Coffee
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onclick={() => void openUrl(YOMI_LINKS.ofuse)}
+          >
+            OFUSE
+          </Button>
+        </div>
+      </div>
+        </div>
+      </Tabs.Content>
+    </Tabs.Root>
+
+    <Dialog.Footer class="shrink-0">
       <Button type="button" variant="outline" onclick={() => (open = false)}>
         {i18n.t("action.close")}
       </Button>
