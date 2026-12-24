@@ -39,7 +39,7 @@ const fr: Dictionary = {
 				"Fils Abonnements, Découverte, Non lus et Favoris",
 				"Recherche plein texte locale et recherche dans l'index global",
 				"Sommaire, images de couverture et progression de lecture",
-				"Contenus enrichis de Standard.site, Mochott et plus",
+				"Contenus enrichis de Standard.site et plus",
 			],
 		},
 		{
@@ -50,7 +50,7 @@ const fr: Dictionary = {
 				"Commandes slash, tableaux, blocs de code et cartes de liens",
 				"Images envoyées par glisser-déposer sous forme de blobs PDS",
 				"Brouillons locaux avec historique et restauration de version",
-				"Publication vers les publications Standard.site et Mochott",
+				"Publication vers les publications Standard.site",
 			],
 		},
 		{
@@ -79,7 +79,7 @@ const fr: Dictionary = {
 	openProtocols: {
 		heading: "Construit sur des protocoles ouverts",
 		description:
-			"Les articles publiés restent dans le PDS de l'auteur. Yomi lit et écrit les enregistrements Standard.site et Mochott via AT Protocol, avec un stockage local dans SQLite.",
+			"Les articles publiés restent dans le PDS de l'auteur. Yomi lit et écrit les enregistrements Standard.site via AT Protocol, avec un stockage local dans SQLite.",
 		cta: "Lire le code source sur GitHub",
 	},
 	support: {
@@ -113,8 +113,7 @@ const fr: Dictionary = {
 		body1:
 			"Yomi garde la liste des articles à proximité et laisse le reste de la fenêtre au texte. L'application lit les documents Standard.site depuis le PDS de l'auteur et en conserve une copie locale dans SQLite pour une recherche rapide.",
 		body2:
-			"Les brouillons restent en local pendant l'écriture, puis sont publiés sous forme d'enregistrements site.standard.document. Les profils et articles Mochott sont également pris en charge.",
-		mirror: "Miroir Mochott",
+			"Les brouillons restent en local pendant l'écriture, puis sont publiés sous forme d'enregistrements site.standard.document.",
 	},
 };
 

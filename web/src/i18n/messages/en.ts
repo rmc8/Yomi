@@ -39,7 +39,7 @@ const en: Dictionary = {
 				"Following, Discover, Unread, and Bookmarks feeds",
 				"Local full-text search and global index search",
 				"Table of contents, cover images, and reading progress",
-				"Rich content from Standard.site, Mochott, and more",
+				"Rich content from Standard.site and more",
 			],
 		},
 		{
@@ -50,7 +50,7 @@ const en: Dictionary = {
 				"Slash commands, tables, code blocks, and link cards",
 				"Drag-and-drop image uploads as PDS blobs",
 				"Local drafts with history and version restore",
-				"Delivery to Standard.site publications and Mochott",
+				"Delivery to Standard.site publications",
 			],
 		},
 		{
@@ -79,7 +79,7 @@ const en: Dictionary = {
 	openProtocols: {
 		heading: "Built on open protocols",
 		description:
-			"Published articles live on the author's PDS. Yomi reads and writes Standard.site and Mochott records through AT Protocol, with local storage in SQLite.",
+			"Published articles live on the author's PDS. Yomi reads and writes Standard.site records through AT Protocol, with local storage in SQLite.",
 		cta: "Read the source on GitHub",
 	},
 	support: {
@@ -107,8 +107,7 @@ const en: Dictionary = {
 		body1:
 			"Yomi keeps the article list close and gives the text the rest of the window. It reads Standard.site documents from the author's PDS and stores a local copy in SQLite for fast search.",
 		body2:
-			"Drafts stay local while writing, then publish as site.standard.document records. Mochott profiles and articles are supported too.",
-		mirror: "Mochott mirror",
+			"Drafts stay local while writing, then publish as site.standard.document records.",
 	},
 };
 

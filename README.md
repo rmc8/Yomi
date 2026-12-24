@@ -6,7 +6,7 @@
 
 <p align="center">A desktop reader and editor for Standard.site on the AT Protocol.</p>
 
-Yomi is a Tauri desktop app built with Rust and SvelteKit. It reads Standard.site documents from the AT Protocol network, caches them in a local SQLite database, and writes new or updated articles back to your PDS. It also supports Mochott articles and publications, alongside other long-form content formats found in Standard.site records.
+Yomi is a Tauri desktop app built with Rust and SvelteKit. It reads Standard.site documents from the AT Protocol network, caches them in a local SQLite database, and writes new or updated articles back to your PDS. It also supports other long-form content formats found in Standard.site records.
 
 ## Features
 
@@ -18,7 +18,6 @@ Yomi is a Tauri desktop app built with Rust and SvelteKit. It reads Standard.sit
 - Article reading view with table of contents, in-article search, tags, cover images, and scroll progress.
 - Body extraction for external sites through Readability and HTML sanitization, with SSRF checks against local and private hosts.
 - Rendering for Standard.site Markdown plus rich content records: Leaflet, PCKT, Offprint, Logue, SkyPress, and Lemma.
-- Mochott article rendering, including conversion from TipTap JSON.
 - Link cards using Open Graph metadata, lazy image caching, print/PDF output, and original-site links.
 - Read, bookmark, and scroll-position sync back to the active account's PDS.
 
@@ -29,9 +28,8 @@ Yomi is a Tauri desktop app built with Rust and SvelteKit. It reads Standard.sit
 - Slash commands for headings, lists, tasks, quotes, code blocks, tables, images, links, link cards, and dividers.
 - Drag-and-drop image uploads in both editors, uploaded as PDS blobs.
 - Metadata fields for title, slug, tags, description, cover image, and publish date.
-- Delivery to Standard.site publications and Mochott profiles.
+- Delivery to Standard.site publications.
 - Create new Standard.site publications from the editor.
-- Optional Mochott mirroring for Standard.site articles, with automatic mirroring for Mochott-hosted publications.
 - Publish checklists and remote update/delete support for editable documents.
 
 ### Accounts and sync
@@ -72,7 +70,7 @@ Yomi is a Tauri desktop app built with Rust and SvelteKit. It reads Standard.sit
 
 Yomi runs as a Tauri desktop app. The SvelteKit frontend calls Rust commands over Tauri IPC; Rust handles AT Protocol requests, SQLite storage, content parsing, image caching, and desktop integration.
 
-- Published articles live on the author's PDS. Yomi writes `site.standard.document`, `site.standard.publication`, `site.standard.graph.subscription`, `site.mochott.article`, and related records through `com.atproto.repo.*`.
+- Published articles live on the author's PDS. Yomi writes `site.standard.document`, `site.standard.publication`, `site.standard.graph.subscription`, and related records through `com.atproto.repo.*`.
 - Yomi-specific records (`app.yomi.reading`, `app.yomi.image`) are defined in `backend/lexicons/` and validated before being written to the PDS.
 - Discover and search read public indexes; local search uses SQLite FTS5 with a trigram tokenizer.
 - External article bodies are fetched with Readability, sanitized with ammonia, and stored in the local document cache.
@@ -96,10 +94,9 @@ Public services used for discovery and profiles:
   src/commands/     Tauri command handlers
   src/db/           SQLite schema and queries
   src/richcontent/  Leaflet, PCKT, Offprint, Logue, SkyPress, Lemma renderers
-  src/mochott/      Mochott Markdown and TipTap conversion
   src/reader/       Readability extraction and link previews
   src/transfer.rs   export/import formats
-  src/delivery.rs   Standard.site and Mochott delivery targets
+  src/delivery.rs   Standard.site delivery targets
   src/desktop.rs    tray, notifications, window state
 frontend/   SvelteKit UI with Svelte 5 runes, Tailwind CSS, and shadcn-svelte
 assets/     App logo and icons

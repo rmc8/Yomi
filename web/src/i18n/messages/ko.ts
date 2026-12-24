@@ -38,7 +38,7 @@ const ko: Dictionary = {
 				"팔로우, 발견, 읽지 않음, 북마크 피드",
 				"로컬 전문 검색과 글로벌 인덱스 검색",
 				"목차, 커버 이미지, 읽기 진행률",
-				"Standard.site, Mochott 등 리치 콘텐츠 표시",
+				"Standard.site 등 리치 콘텐츠 표시",
 			],
 		},
 		{
@@ -49,7 +49,7 @@ const ko: Dictionary = {
 				"슬래시 명령, 표, 코드 블록, 링크 카드",
 				"드래그 앤 드롭으로 이미지를 PDS BLOB으로 업로드",
 				"히스토리와 버전 복원을 지원하는 로컬 초안",
-				"Standard.site Publication과 Mochott로 배포",
+				"Standard.site Publication으로 배포",
 			],
 		},
 		{
@@ -77,7 +77,7 @@ const ko: Dictionary = {
 	openProtocols: {
 		heading: "열린 프로토콜 위에",
 		description:
-			"게시한 글은 작성자의 PDS에 남습니다. Yomi는 AT Protocol을 통해 Standard.site와 Mochott 레코드를 읽고 쓰며, 로컬에는 SQLite에 저장합니다.",
+			"게시한 글은 작성자의 PDS에 남습니다. Yomi는 AT Protocol을 통해 Standard.site 레코드를 읽고 쓰며, 로컬에는 SQLite에 저장합니다.",
 		cta: "GitHub에서 소스 읽기",
 	},
 	support: {
@@ -108,8 +108,7 @@ const ko: Dictionary = {
 		body1:
 			"Yomi는 글 목록을 가까이 두고 본문에 창의 나머지 공간을 넓게 씁니다. 작성자의 PDS에서 Standard.site 문서를 읽어 SQLite에 로컬 저장하고 빠르게 검색할 수 있습니다.",
 		body2:
-			"초안은 작성하는 동안 로컬에 저장되고, 게시할 때 site.standard.document 레코드로 기록됩니다. Mochott 프로필과 글도 지원합니다.",
-		mirror: "Mochott 미러링",
+			"초안은 작성하는 동안 로컬에 저장되고, 게시할 때 site.standard.document 레코드로 기록됩니다.",
 	},
 };
 

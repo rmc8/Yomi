@@ -39,7 +39,7 @@ const pt: Dictionary = {
 				"Feeds Seguindo, Descobrir, Não lidos e Favoritos",
 				"Busca local em texto completo e busca no índice global",
 				"Sumário, imagens de capa e progresso de leitura",
-				"Conteúdo rico do Standard.site, Mochott e outros",
+				"Conteúdo rico do Standard.site e outros",
 			],
 		},
 		{
@@ -50,7 +50,7 @@ const pt: Dictionary = {
 				"Comandos de barra, tabelas, blocos de código e cartões de link",
 				"Upload de imagens por arrastar e soltar como blobs do PDS",
 				"Rascunhos locais com histórico e restauração de versão",
-				"Entrega para publicações do Standard.site e Mochott",
+				"Entrega para publicações do Standard.site",
 			],
 		},
 		{
@@ -79,7 +79,7 @@ const pt: Dictionary = {
 	openProtocols: {
 		heading: "Construído sobre protocolos abertos",
 		description:
-			"Os artigos publicados ficam no PDS do autor. O Yomi lê e grava registros do Standard.site e Mochott via AT Protocol, com armazenamento local em SQLite.",
+			"Os artigos publicados ficam no PDS do autor. O Yomi lê e grava registros do Standard.site via AT Protocol, com armazenamento local em SQLite.",
 		cta: "Ler o código-fonte no GitHub",
 	},
 	support: {
@@ -110,8 +110,7 @@ const pt: Dictionary = {
 		body1:
 			"O Yomi mantém a lista de artigos por perto e deixa o restante da janela para o texto. Ele lê documentos do Standard.site do PDS do autor e guarda uma cópia local no SQLite para uma busca rápida.",
 		body2:
-			"Os rascunhos ficam locais durante a escrita e são publicados como registros site.standard.document. Perfis e artigos do Mochott também são compatíveis.",
-		mirror: "Espelho no Mochott",
+			"Os rascunhos ficam locais durante a escrita e são publicados como registros site.standard.document.",
 	},
 };
 

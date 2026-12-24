@@ -39,7 +39,7 @@ const es: Dictionary = {
 				"Feeds Siguiendo, Descubrir, Sin leer y Guardados",
 				"Búsqueda local de texto completo y búsqueda en el índice global",
 				"Índice, imágenes de portada y progreso de lectura",
-				"Contenido enriquecido de Standard.site, Mochott y más",
+				"Contenido enriquecido de Standard.site y más",
 			],
 		},
 		{
@@ -50,7 +50,7 @@ const es: Dictionary = {
 				"Comandos con barra, tablas, bloques de código y tarjetas de enlace",
 				"Subida de imágenes por arrastrar y soltar como blobs del PDS",
 				"Borradores locales con historial y restauración de versiones",
-				"Entrega a publicaciones de Standard.site y Mochott",
+				"Entrega a publicaciones de Standard.site",
 			],
 		},
 		{
@@ -79,7 +79,7 @@ const es: Dictionary = {
 	openProtocols: {
 		heading: "Construido sobre protocolos abiertos",
 		description:
-			"Los artículos publicados viven en el PDS del autor. Yomi lee y escribe registros de Standard.site y Mochott mediante AT Protocol, con almacenamiento local en SQLite.",
+			"Los artículos publicados viven en el PDS del autor. Yomi lee y escribe registros de Standard.site mediante AT Protocol, con almacenamiento local en SQLite.",
 		cta: "Leer el código en GitHub",
 	},
 	support: {
@@ -113,8 +113,7 @@ const es: Dictionary = {
 		body1:
 			"Yomi mantiene la lista de artículos cerca y deja el resto de la ventana para el texto. Lee documentos de Standard.site desde el PDS del autor y guarda una copia local en SQLite para una búsqueda rápida.",
 		body2:
-			"Los borradores se quedan en local mientras escribes y se publican como registros site.standard.document. También se admiten perfiles y artículos de Mochott.",
-		mirror: "Espejo en Mochott",
+			"Los borradores se quedan en local mientras escribes y se publican como registros site.standard.document.",
 	},
 };
 

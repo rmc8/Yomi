@@ -58,6 +58,5 @@ export interface Dictionary {
 		articles: PreviewArticle[];
 		body1: string;
 		body2: string;
-		mirror: string;
 	};
 }

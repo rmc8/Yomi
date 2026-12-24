@@ -39,7 +39,7 @@ const de: Dictionary = {
 				"Feeds für Folgen, Entdecken, Ungelesen und Lesezeichen",
 				"Lokale Volltextsuche und globale Indexsuche",
 				"Inhaltsverzeichnis, Titelbilder und Lesefortschritt",
-				"Rich Content von Standard.site, Mochott und mehr",
+				"Rich Content von Standard.site und mehr",
 			],
 		},
 		{
@@ -50,7 +50,7 @@ const de: Dictionary = {
 				"Slash-Befehle, Tabellen, Codeblöcke und Linkkarten",
 				"Bilder per Drag & Drop als PDS-Blobs hochladen",
 				"Lokale Entwürfe mit Verlauf und Versionswiederherstellung",
-				"Zustellung an Standard.site-Publications und Mochott",
+				"Zustellung an Standard.site-Publications",
 			],
 		},
 		{
@@ -79,7 +79,7 @@ const de: Dictionary = {
 	openProtocols: {
 		heading: "Auf offenen Protokollen gebaut",
 		description:
-			"Veröffentlichte Artikel bleiben im PDS des Autors. Yomi liest und schreibt Standard.site- und Mochott-Datensätze über AT Protocol und speichert lokal in SQLite.",
+			"Veröffentlichte Artikel bleiben im PDS des Autors. Yomi liest und schreibt Standard.site-Datensätze über AT Protocol und speichert lokal in SQLite.",
 		cta: "Quellcode auf GitHub lesen",
 	},
 	support: {
@@ -113,8 +113,7 @@ const de: Dictionary = {
 		body1:
 			"Yomi hält die Artikelliste nah und überlässt dem Text den Rest des Fensters. Die App liest Standard.site-Dokumente aus dem PDS des Autors und speichert lokal in SQLite für eine schnelle Suche.",
 		body2:
-			"Entwürfe bleiben beim Schreiben lokal und werden beim Veröffentlichen als site.standard.document-Datensätze geschrieben. Mochott-Profile und -Artikel werden ebenfalls unterstützt.",
-		mirror: "Mochott-Spiegel",
+			"Entwürfe bleiben beim Schreiben lokal und werden beim Veröffentlichen als site.standard.document-Datensätze geschrieben.",
 	},
 };
 
