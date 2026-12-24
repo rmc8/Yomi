@@ -209,18 +209,23 @@
             void onRefresh();
           }}
         >
-          <div class="relative flex-1">
-            <SearchIcon
-              class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-            />
+          <div class="flex-1">
             <Input
               type="search"
               placeholder={i18n.t("list.searchPlaceholder")}
-              class="pl-8"
               bind:value={searchQuery}
             />
           </div>
-          <Button type="submit" variant="secondary" size="sm">{i18n.t("action.search")}</Button>
+          <Button
+            type="submit"
+            variant="secondary"
+            size="sm"
+            class="size-8 shrink-0 px-0"
+            aria-label={i18n.t("action.search")}
+            title={i18n.t("action.search")}
+          >
+            <SearchIcon class="size-4" />
+          </Button>
         </form>
       </div>
     </div>
@@ -328,10 +333,14 @@
                   <span>{i18n.t("common.minutes", { count: estimateMinutes(doc.content_length) })}</span>
                 {/if}
                 {#if doc.lang}
-                  <span class="font-mono text-[11px] text-muted-foreground/80">{doc.lang}</span>
+                  <span aria-hidden="true">·</span>
+                  <span class="font-mono text-[11px] uppercase tracking-wide text-muted-foreground/80"
+                    >{doc.lang}</span
+                  >
                 {/if}
                 {#if activeTab === "bookmarked" && doc.bookmarked_at}
-                  <span>· {i18n.t("common.savedOn", { date: formatDate(doc.bookmarked_at) })}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{i18n.t("common.savedOn", { date: formatDate(doc.bookmarked_at) })}</span>
                 {/if}
               </div>
             </button>

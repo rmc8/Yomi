@@ -72,6 +72,44 @@
   } = $props();
 
   const formatDate = (iso: string) => formatDateWithLocale(iso, i18n.locale);
+
+  let bodyHost: HTMLElement | undefined = $state();
+  let activeHeading = $state<{ uri: string; id: string } | null>(null);
+  const activeTocId = $derived(
+    activeHeading && activeHeading.uri === doc.uri ? activeHeading.id : null
+  );
+
+  function handleReaderScroll() {
+    const pane = readerPane;
+    if (pane && bodyHost) {
+      const headings = bodyHost.querySelectorAll<HTMLElement>("h2, h3");
+      const atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 4;
+      const threshold = pane.getBoundingClientRect().top + 96;
+      let current: string | null = null;
+      if (atBottom) {
+        current = headings[headings.length - 1]?.id || null;
+      } else {
+        for (const heading of headings) {
+          if (heading.getBoundingClientRect().top <= threshold) {
+            current = heading.id || null;
+          } else {
+            break;
+          }
+        }
+      }
+      activeHeading = current ? { uri: doc.uri, id: current } : null;
+    }
+    onScroll();
+  }
+
+  function scrollToHeading(id: string) {
+    const pane = readerPane;
+    const heading = bodyHost?.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
+    if (!pane || !heading) return;
+    const offset = heading.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+    pane.scrollTo({ top: pane.scrollTop + offset - 24, behavior: "smooth" });
+    activeHeading = { uri: doc.uri, id };
+  }
 </script>
 
 <header class="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border px-6">
@@ -179,7 +217,7 @@
 
 <main
   bind:this={readerPane}
-  onscroll={onScroll}
+  onscroll={handleReaderScroll}
   class="flex-1 overflow-y-auto"
 >
   <div class="mx-auto flex max-w-[86rem] gap-10 px-10 py-14">
@@ -205,7 +243,10 @@
             </a>
           {/if}
           {#if doc.lang}
-            <span class="font-mono text-[11px] text-reader-meta">{doc.lang}</span>
+            <span aria-hidden="true">·</span>
+            <span class="font-mono text-[11px] uppercase tracking-wide text-reader-meta"
+              >{doc.lang}</span
+            >
           {/if}
           {#each selectedLabels as label (label)}
             <Badge variant="outline" class="rounded-md px-1.5 py-0 text-[11px]">{label}</Badge>
@@ -252,7 +293,7 @@
           )}
         >
           {#if doc.extracted_html || doc.text_content}
-            <div class="prose-yomi">
+            <div class="prose-yomi" bind:this={bodyHost}>
               {@html renderBody(doc)}
             </div>
           {:else}
@@ -340,9 +381,15 @@
           {#each readerToc as entry (entry.id)}
             <a
               href={`#${entry.id}`}
+              onclick={(event) => {
+                event.preventDefault();
+                scrollToHeading(entry.id);
+              }}
+              aria-current={activeTocId === entry.id ? "location" : undefined}
               class={cn(
-                "truncate text-muted-foreground underline-offset-4 hover:text-foreground hover:underline",
-                entry.level === 3 && "pl-3"
+                "truncate underline-offset-4 transition-colors hover:text-foreground hover:underline",
+                entry.level === 3 && "pl-3",
+                activeTocId === entry.id ? "font-medium text-foreground" : "text-muted-foreground"
               )}
             >
               {entry.text}

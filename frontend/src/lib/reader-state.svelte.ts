@@ -185,6 +185,19 @@ export class ReaderState {
     return filter;
   };
 
+  private keepSelectedBody(next: DocumentRecord[]): DocumentRecord[] {
+    const currentDoc = this.selectedDoc;
+    if (!currentDoc) return next;
+    const idx = next.findIndex((d) => d.uri === currentDoc.uri);
+    if (idx < 0) return next;
+    const incoming = next[idx];
+    const hasBody = (d: DocumentRecord) => d.text_content != null || d.extracted_html != null;
+    if (!hasBody(incoming) && hasBody(currentDoc)) {
+      next[idx] = currentDoc;
+    }
+    return next;
+  }
+
   refreshList = async () => {
     this.loading = true;
     this.errorMessage = null;
@@ -195,16 +208,16 @@ export class ReaderState {
       this.hasMore = false;
       if (q && this.activeTab === "discover") {
         try {
-          this.documents = await discoverSearch(q, filter, 50);
+          this.documents = this.keepSelectedBody(await discoverSearch(q, filter, 50));
         } catch {
-          this.documents = await searchDocuments(q, filter);
+          this.documents = this.keepSelectedBody(await searchDocuments(q, filter));
           this.searchNotice = i18n.t("list.localFallback");
         }
       } else if (q) {
-        this.documents = await searchDocuments(q, filter);
+        this.documents = this.keepSelectedBody(await searchDocuments(q, filter));
       } else {
         const page = await listDocuments({ ...filter, limit: LIST_PAGE_SIZE, offset: 0 });
-        this.documents = page;
+        this.documents = this.keepSelectedBody(page);
         this.hasMore = page.length === LIST_PAGE_SIZE;
       }
     } catch (err) {
