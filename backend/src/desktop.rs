@@ -25,22 +25,48 @@ struct WindowGeometry {
 }
 
 impl WindowGeometry {
-    fn intersects(self, other: Self) -> bool {
-        let left = i64::from(self.x);
-        let top = i64::from(self.y);
-        let right = left + i64::from(self.width);
-        let bottom = top + i64::from(self.height);
-        let other_left = i64::from(other.x);
-        let other_top = i64::from(other.y);
-        let other_right = other_left + i64::from(other.width);
-        let other_bottom = other_top + i64::from(other.height);
-        right > other_left && left < other_right && bottom > other_top && top < other_bottom
+    fn intersection_area(self, other: Self) -> u128 {
+        let left = i128::from(self.x).max(i128::from(other.x));
+        let top = i128::from(self.y).max(i128::from(other.y));
+        let right = (i128::from(self.x) + i128::from(self.width))
+            .min(i128::from(other.x) + i128::from(other.width));
+        let bottom = (i128::from(self.y) + i128::from(self.height))
+            .min(i128::from(other.y) + i128::from(other.height));
+        if right > left && bottom > top {
+            u128::try_from(right - left).unwrap_or(0) * u128::try_from(bottom - top).unwrap_or(0)
+        } else {
+            0
+        }
     }
 }
 
+/// Fits a saved window geometry into the monitor it overlaps most, keeping
+/// the window fully on-screen and at least the configured minimum size.
+fn fit_to_monitor(geometry: WindowGeometry, monitors: &[WindowGeometry]) -> Option<WindowGeometry> {
+    let monitor = monitors
+        .iter()
+        .filter(|monitor| geometry.intersection_area(**monitor) > 0)
+        .max_by_key(|monitor| geometry.intersection_area(**monitor))?;
+    let width = geometry
+        .width
+        .clamp(MIN_WIDTH.min(monitor.width), monitor.width);
+    let height = geometry
+        .height
+        .clamp(MIN_HEIGHT.min(monitor.height), monitor.height);
+    let max_x = i64::from(monitor.x) + i64::from(monitor.width.saturating_sub(width));
+    let max_y = i64::from(monitor.y) + i64::from(monitor.height.saturating_sub(height));
+    let x = i64::from(geometry.x).clamp(i64::from(monitor.x), max_x);
+    let y = i64::from(geometry.y).clamp(i64::from(monitor.y), max_y);
+    Some(WindowGeometry {
+        x: i32::try_from(x).ok()?,
+        y: i32::try_from(y).ok()?,
+        width,
+        height,
+    })
+}
+
 type NotificationTarget = (String, Option<String>);
-static GEOMETRY: LazyLock<Mutex<Option<WindowGeometry>>> =
-    LazyLock::new(|| Mutex::new(None));
+static GEOMETRY: LazyLock<Mutex<Option<WindowGeometry>>> = LazyLock::new(|| Mutex::new(None));
 static NOTIFICATION_TARGETS: LazyLock<Mutex<HashMap<i32, NotificationTarget>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -81,24 +107,26 @@ fn restore_window(app: &App, geometry: WindowGeometry) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    if geometry.width >= MIN_WIDTH && geometry.height >= MIN_HEIGHT {
-        let _ = window.set_size(PhysicalSize::new(geometry.width, geometry.height));
-    }
-    let visible = window.available_monitors().is_ok_and(|monitors| {
-        monitors.iter().any(|monitor| {
+    let monitors: Vec<WindowGeometry> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|monitor| {
             let origin = monitor.position();
             let size = monitor.size();
-            geometry.intersects(WindowGeometry {
+            WindowGeometry {
                 x: origin.x,
                 y: origin.y,
                 width: size.width,
                 height: size.height,
-            })
+            }
         })
-    });
-    if visible {
-        let _ = window.set_position(PhysicalPosition::new(geometry.x, geometry.y));
-    }
+        .collect();
+    let Some(fitted) = fit_to_monitor(geometry, &monitors) else {
+        return;
+    };
+    let _ = window.set_size(PhysicalSize::new(fitted.width, fitted.height));
+    let _ = window.set_position(PhysicalPosition::new(fitted.x, fitted.y));
 }
 
 fn capture_geometry(window: &Window) {
@@ -152,13 +180,7 @@ pub fn show_main_window(app: &AppHandle) {
 }
 
 fn setup_menu(app: &mut App) -> tauri::Result<()> {
-    let refresh = MenuItem::with_id(
-        app,
-        "refresh",
-        "Refresh",
-        true,
-        Some("CmdOrCtrl+R"),
-    )?;
+    let refresh = MenuItem::with_id(app, "refresh", "Refresh", true, Some("CmdOrCtrl+R"))?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
     let shortcuts = MenuItem::with_id(app, "shortcuts", "Keyboard shortcuts", true, Some("?"))?;
     let write = MenuItem::with_id(app, "write", "Write", true, Some("CmdOrCtrl+N"))?;
@@ -401,7 +423,7 @@ pub fn handle_window_event(window: &Window, event: &WindowEvent) {
 
 #[cfg(test)]
 mod tests {
-    use super::WindowGeometry;
+    use super::{fit_to_monitor, WindowGeometry};
 
     fn rect(x: i32, y: i32, width: u32, height: u32) -> WindowGeometry {
         WindowGeometry {
@@ -414,13 +436,46 @@ mod tests {
 
     #[test]
     fn detects_overlapping_window_and_monitor() {
-        assert!(rect(100, 100, 800, 600).intersects(rect(0, 0, 1920, 1080)));
-        assert!(rect(-500, 100, 800, 600).intersects(rect(0, 0, 1920, 1080)));
+        assert!(rect(100, 100, 800, 600).intersection_area(rect(0, 0, 1920, 1080)) > 0);
+        assert!(rect(-500, 100, 800, 600).intersection_area(rect(0, 0, 1920, 1080)) > 0);
     }
 
     #[test]
     fn rejects_offscreen_and_extreme_geometry_without_overflow() {
-        assert!(!rect(1920, 0, 800, 600).intersects(rect(0, 0, 1920, 1080)));
-        assert!(!rect(i32::MAX, 0, u32::MAX, u32::MAX).intersects(rect(0, 0, 1920, 1080)));
+        assert_eq!(
+            rect(1920, 0, 800, 600).intersection_area(rect(0, 0, 1920, 1080)),
+            0
+        );
+        assert_eq!(
+            rect(i32::MAX, 0, u32::MAX, u32::MAX).intersection_area(rect(0, 0, 1920, 1080)),
+            0
+        );
+    }
+
+    #[test]
+    fn clamps_partially_offscreen_window_into_monitor() {
+        let monitor = rect(0, 0, 1920, 1080);
+        let fitted = fit_to_monitor(rect(141, 90, 1830, 1050), &[monitor]).unwrap();
+        assert_eq!(fitted, rect(90, 30, 1830, 1050));
+    }
+
+    #[test]
+    fn clamps_oversized_window_to_monitor_bounds() {
+        let monitor = rect(0, 0, 1920, 1080);
+        let fitted = fit_to_monitor(rect(-500, -400, 4000, 3000), &[monitor]).unwrap();
+        assert_eq!(fitted, rect(0, 0, 1920, 1080));
+    }
+
+    #[test]
+    fn enforces_minimum_window_size() {
+        let monitor = rect(0, 0, 1920, 1080);
+        let fitted = fit_to_monitor(rect(100, 100, 200, 100), &[monitor]).unwrap();
+        assert_eq!(fitted, rect(100, 100, 720, 480));
+    }
+
+    #[test]
+    fn rejects_geometry_with_no_overlapping_monitor() {
+        let monitor = rect(0, 0, 1920, 1080);
+        assert!(fit_to_monitor(rect(5000, 5000, 800, 600), &[monitor]).is_none());
     }
 }
