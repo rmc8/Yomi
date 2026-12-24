@@ -41,6 +41,9 @@ export interface Dictionary {
 		description: string;
 		cta: string;
 	};
+	support: {
+		heading: string;
+	};
 	footer: {
 		tagline: string;
 		licensePrefix: string;

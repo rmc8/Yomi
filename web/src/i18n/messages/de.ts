@@ -82,6 +82,9 @@ const de: Dictionary = {
 			"Veröffentlichte Artikel bleiben im PDS des Autors. Yomi liest und schreibt Standard.site- und Mochott-Datensätze über AT Protocol und speichert lokal in SQLite.",
 		cta: "Quellcode auf GitHub lesen",
 	},
+	support: {
+		heading: "Yomi unterstützen",
+	},
 	footer: {
 		tagline: "Yomi — ein Desktop-Reader und -Editor für Standard.site im AT Protocol.",
 		licensePrefix: "Open Source unter",

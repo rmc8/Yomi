@@ -82,6 +82,9 @@ const es: Dictionary = {
 			"Los artículos publicados viven en el PDS del autor. Yomi lee y escribe registros de Standard.site y Mochott mediante AT Protocol, con almacenamiento local en SQLite.",
 		cta: "Leer el código en GitHub",
 	},
+	support: {
+		heading: "Apoyar a Yomi",
+	},
 	footer: {
 		tagline: "Yomi — un lector y editor de escritorio para Standard.site en AT Protocol.",
 		licensePrefix: "Código abierto bajo",

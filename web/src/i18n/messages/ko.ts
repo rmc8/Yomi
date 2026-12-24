@@ -80,6 +80,9 @@ const ko: Dictionary = {
 			"게시한 글은 작성자의 PDS에 남습니다. Yomi는 AT Protocol을 통해 Standard.site와 Mochott 레코드를 읽고 쓰며, 로컬에는 SQLite에 저장합니다.",
 		cta: "GitHub에서 소스 읽기",
 	},
+	support: {
+		heading: "Yomi 후원하기",
+	},
 	footer: {
 		tagline: "Yomi — AT Protocol의 Standard.site를 읽고 쓰기 위한 데스크톱 앱입니다.",
 		licensePrefix: "오픈 소스 · ",

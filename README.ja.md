@@ -140,6 +140,14 @@ cargo test
 
 Tauriのバンドル設定はWindows向けにNSISとMSI、Linux向けにDEBとAppImage、macOS向けにDMGを対象にしています。アプリのバージョンとバンドルのメタデータは `backend/tauri.conf.json` にあります。
 
+## 支援
+
+Yomiが役に立った場合は、次の方法で開発を支援できます。
+
+- [GitHub Sponsors](https://github.com/sponsors/rmc8)
+- [Buy Me a Coffee](https://buymeacoffee.com/rmc8)
+- [OFUSE](https://ofuse.me/rmc8)
+
 ## 設定
 
 `.env` はGitの管理対象外です。`.example.env` にはテストアカウント用の任意のプレースホルダー（`YOMI_TEST_HANDLE` と `YOMI_TEST_APP_PASSWORD`）があります。通常のアプリ利用で環境変数は不要で、アカウントはアプリ内のログインダイアログから追加します。

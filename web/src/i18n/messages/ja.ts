@@ -80,6 +80,9 @@ const ja: Dictionary = {
 			"公開した記事は著者の PDS に残ります。Yomi は AT Protocol を通じて Standard.site と Mochott のレコードを読み書きし、ローカルでは SQLite に保存します。",
 		cta: "GitHub でソースを読む",
 	},
+	support: {
+		heading: "Yomi を支援する",
+	},
 	footer: {
 		tagline: "Yomi — AT Protocol 上の Standard.site を読む・書くためのデスクトップアプリ。",
 		licensePrefix: "オープンソース（",

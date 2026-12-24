@@ -112,14 +112,46 @@ const site = Astro.site ?? Astro.url.origin;
 		</main>
 
 		<footer class="border-border border-t">
-			<div
-				class="text-muted-foreground mx-auto flex w-full max-w-6xl flex-col gap-2 px-4 py-8 text-sm sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8"
-			>
-				<p>{t.footer.tagline}</p>
-				<p>
+			<div class="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6 lg:px-8">
+				<div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+					<div>
+						<p class="text-foreground text-sm font-medium">{t.support.heading}</p>
+						<nav
+							class="text-muted-foreground mt-2 flex flex-wrap gap-x-5 gap-y-2 text-sm"
+							aria-label={t.support.heading}
+						>
+							<a
+								class="hover:text-foreground focus-visible:ring-outline/50 rounded-sm underline underline-offset-4 outline-none focus-visible:ring-3"
+								href="https://github.com/sponsors/rmc8"
+								target="_blank"
+								rel="noreferrer"
+							>
+								GitHub Sponsors
+							</a>
+							<a
+								class="hover:text-foreground focus-visible:ring-outline/50 rounded-sm underline underline-offset-4 outline-none focus-visible:ring-3"
+								href="https://buymeacoffee.com/rmc8"
+								target="_blank"
+								rel="noreferrer"
+							>
+								Buy Me a Coffee
+							</a>
+							<a
+								class="hover:text-foreground focus-visible:ring-outline/50 rounded-sm underline underline-offset-4 outline-none focus-visible:ring-3"
+								href="https://ofuse.me/rmc8"
+								target="_blank"
+								rel="noreferrer"
+							>
+								OFUSE
+							</a>
+						</nav>
+					</div>
+					<p class="text-muted-foreground text-sm">{t.footer.tagline}</p>
+				</div>
+				<p class="text-muted-foreground border-border border-t pt-4 text-sm">
 					{t.footer.licensePrefix}
 					<a
-						class="hover:text-foreground underline underline-offset-4"
+						class="hover:text-foreground focus-visible:ring-outline/50 rounded-sm underline underline-offset-4 outline-none focus-visible:ring-3"
 						href="https://www.gnu.org/licenses/gpl-3.0.html"
 					>
 						GPL-3.0-or-later

@@ -140,6 +140,14 @@ cargo test
 
 The Tauri bundle configuration targets NSIS and MSI on Windows, DEB and AppImage on Linux, and DMG on macOS. The app version and bundle metadata are in `backend/tauri.conf.json`.
 
+## Support
+
+If Yomi is useful to you, you can support its development:
+
+- [GitHub Sponsors](https://github.com/sponsors/rmc8)
+- [Buy Me a Coffee](https://buymeacoffee.com/rmc8)
+- [OFUSE](https://ofuse.me/rmc8)
+
 ## Configuration
 
 `.env` is ignored by Git. `.example.env` contains optional test-account placeholders (`YOMI_TEST_HANDLE` and `YOMI_TEST_APP_PASSWORD`). Normal app use does not require environment variables; accounts are added from the in-app login dialog.

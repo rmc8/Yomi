@@ -82,6 +82,9 @@ const en: Dictionary = {
 			"Published articles live on the author's PDS. Yomi reads and writes Standard.site and Mochott records through AT Protocol, with local storage in SQLite.",
 		cta: "Read the source on GitHub",
 	},
+	support: {
+		heading: "Support Yomi",
+	},
 	footer: {
 		tagline: "Yomi — a desktop reader and editor for Standard.site on the AT Protocol.",
 		licensePrefix: "Open source under",
