@@ -150,10 +150,7 @@ const JA: &[(&str, &str)] = &[
         "error.private_ip_disallowed",
         "プライベートIPは使用できません: {ip}",
     ),
-    (
-        "error.article_too_large",
-        "記事の HTML が 5MB を超えています",
-    ),
+    ("error.article_too_large", "記事のHTMLが5MBを超えています"),
     ("oauth.complete_title", "ログインが完了しました"),
     (
         "oauth.complete_body",
