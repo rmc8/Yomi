@@ -232,6 +232,7 @@ export class WriteState {
     this.slug = "";
     this.tags = [];
     this.tagInput = "";
+    this.body = "";
     this.setStatus(null);
   };
 
