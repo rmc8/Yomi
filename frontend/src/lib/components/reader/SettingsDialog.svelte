@@ -127,13 +127,13 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content class="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-lg">
+  <Dialog.Content class="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-xl">
     <Dialog.Header>
       <Dialog.Title>{i18n.t("settings.title")}</Dialog.Title>
       <Dialog.Description>{i18n.t("settings.description")}</Dialog.Description>
     </Dialog.Header>
 
-    <Tabs.Root bind:value={activeTab} class="flex min-h-0 flex-1 flex-col gap-3">
+    <Tabs.Root bind:value={activeTab} class="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3">
       <Tabs.List class="grid w-full shrink-0 grid-cols-4">
         <Tabs.Trigger value="appearance">{i18n.t("settings.tabAppearance")}</Tabs.Trigger>
         <Tabs.Trigger value="content">{i18n.t("settings.tabContent")}</Tabs.Trigger>
@@ -141,8 +141,8 @@
         <Tabs.Trigger value="about">{i18n.t("settings.tabAbout")}</Tabs.Trigger>
       </Tabs.List>
 
-      <Tabs.Content value="appearance" class="min-h-0 flex-1 overflow-y-auto pr-1">
-        <div class="flex flex-col gap-5 py-2">
+      <Tabs.Content value="appearance" class="min-h-0 w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-1">
+        <div class="flex min-w-0 w-full flex-col gap-5 py-2">
       <div class="flex flex-col gap-2">
         <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.theme")}</span>
         <Tabs.Root
@@ -194,7 +194,7 @@
             if (v) themeStore.setFontFamily(v as ReadingFont);
           }}
         >
-          <Select.Trigger class="w-full" aria-label={i18n.t("settings.fontAria")}>
+          <Select.Trigger class="w-full min-w-0" aria-label={i18n.t("settings.fontAria")}>
             {i18n.t(`font.${themeStore.fontFamily}`)}
           </Select.Trigger>
           <Select.Content>
@@ -244,7 +244,7 @@
           value={i18n.locale}
           onValueChange={(v) => i18n.set(v as Locale)}
         >
-          <Select.Trigger class="w-full" aria-label={i18n.t("settings.languageAria")}>
+          <Select.Trigger class="w-full min-w-0" aria-label={i18n.t("settings.languageAria")}>
             {LOCALE_OPTIONS.find((o) => o.value === i18n.locale)?.label ?? i18n.locale}
           </Select.Trigger>
           <Select.Content>
@@ -261,8 +261,8 @@
         </div>
       </Tabs.Content>
 
-      <Tabs.Content value="content" class="min-h-0 flex-1 overflow-y-auto pr-1">
-        <div class="flex flex-col gap-5 py-2">
+      <Tabs.Content value="content" class="min-h-0 w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-1">
+        <div class="flex min-w-0 w-full flex-col gap-5 py-2">
       <div class="flex flex-col gap-2">
         <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.labels")}</span>
         <Select.Root
@@ -272,7 +272,7 @@
             if (v) themeStore.setLabelMode(v as LabelMode);
           }}
         >
-          <Select.Trigger class="w-full" aria-label={i18n.t("settings.labelsAria")}>
+          <Select.Trigger class="w-full min-w-0" aria-label={i18n.t("settings.labelsAria")}>
             {i18n.t(`label.${themeStore.labelMode}`)}
           </Select.Trigger>
           <Select.Content>
@@ -306,7 +306,7 @@
             }}
             spacing={1}
             variant="outline"
-            class="flex-wrap"
+            class="w-full min-w-0 flex-wrap"
             aria-labelledby="settings-hidden-labels"
           >
             {#each SENSITIVE_LABEL_OPTIONS as label (label)}
@@ -346,27 +346,6 @@
       </Field.FieldGroup>
 
       <div class="flex flex-col gap-2">
-        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.images")}</span>
-        <div class="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={imageCleanupBusy}
-            onclick={() => void handleCleanupImages()}
-          >
-            {#if imageCleanupBusy}
-              <Spinner data-icon="inline-start" />
-            {/if}
-            {i18n.t("settings.imageCleanup")}
-          </Button>
-        </div>
-        {#if imageCleanupStatus}
-          <p class="text-xs text-muted-foreground">{imageCleanupStatus}</p>
-        {/if}
-      </div>
-
-      <div class="flex flex-col gap-2">
         <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.muted")}</span>
         {#if mutedActors.length === 0}
           <p class="text-xs text-muted-foreground">{i18n.t("settings.mutedEmpty")}</p>
@@ -394,8 +373,29 @@
         </div>
       </Tabs.Content>
 
-      <Tabs.Content value="data" class="min-h-0 flex-1 overflow-y-auto pr-1">
-        <div class="flex flex-col gap-5 py-2">
+      <Tabs.Content value="data" class="min-h-0 w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-1">
+        <div class="flex min-w-0 w-full flex-col gap-5 py-2">
+      <div class="flex flex-col gap-2">
+        <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.images")}</span>
+        <div class="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={imageCleanupBusy}
+            onclick={() => void handleCleanupImages()}
+          >
+            {#if imageCleanupBusy}
+              <Spinner data-icon="inline-start" />
+            {/if}
+            {i18n.t("settings.imageCleanup")}
+          </Button>
+        </div>
+        {#if imageCleanupStatus}
+          <p class="text-xs text-muted-foreground">{imageCleanupStatus}</p>
+        {/if}
+      </div>
+
       <div class="flex flex-col gap-2">
         <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.export")}</span>
         <div class="flex flex-wrap gap-2">
@@ -475,8 +475,8 @@
         </div>
       </Tabs.Content>
 
-      <Tabs.Content value="about" class="min-h-0 flex-1 overflow-y-auto pr-1">
-        <div class="flex flex-col gap-5 py-2">
+      <Tabs.Content value="about" class="min-h-0 w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-1">
+        <div class="flex min-w-0 w-full flex-col gap-5 py-2">
       <div class="flex flex-col gap-2">
         <span class="text-xs font-medium text-muted-foreground">{i18n.t("settings.about")}</span>
         <div class="flex flex-wrap gap-2">
